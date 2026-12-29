@@ -4,6 +4,9 @@ Application web locale (aucune dépendance, aucun build) pour imprimer **plusieu
 sur une même feuille Letter ou A4, à une dimension exacte en mm, cm ou pouces**, et
 remplir automatiquement la feuille avant d'imprimer.
 
+**En ligne : https://jonathancote1984.github.io/planche-impression/** (GitHub Pages, dépôt public)
+· utilisable telle quelle sur téléphone et ordinateur, installable comme application.
+
 ## Démarrer
 
 - **Le plus simple** : ouvrir `index.html` dans Chrome ou Edge (double-clic).

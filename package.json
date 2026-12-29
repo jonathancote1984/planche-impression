@@ -1,0 +1,9 @@
+{
+  "name": "planche-impression",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Imprimer plusieurs images à dimension exacte sur une feuille Letter ou A4.",
+  "scripts": {
+    "start": "node server.js"
+  }
+}

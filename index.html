@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="fr-CA">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Planche d'impression — plusieurs images sur une feuille Letter</title>
+<meta name="description" content="Imprimer plusieurs images à dimension exacte (mm ou po) sur une feuille Letter ou A4, sans retouche ni calcul." />
+<meta name="theme-color" content="#0b0f14" />
+<link rel="manifest" href="manifest.webmanifest" />
+<link rel="icon" href="icon.svg" type="image/svg+xml" />
+<link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">
+    <svg viewBox="0 0 32 32" aria-hidden="true" class="brand-mark">
+      <rect x="3" y="2" width="18" height="24" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.6"/>
+      <rect x="7.5" y="6" width="9" height="6" rx="1" fill="currentColor" opacity=".85"/>
+      <rect x="7.5" y="14" width="9" height="8" rx="1" fill="currentColor" opacity=".45"/>
+      <rect x="12" y="8" width="17" height="22" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.6" opacity=".55"/>
+    </svg>
+    <div>
+      <h1>Planche d'impression</h1>
+      <p class="tagline">Plusieurs images sur une feuille, à la dimension exacte.</p>
+    </div>
+  </div>
+  <div class="topbar-actions">
+    <button id="btnHelp" class="ghost" type="button" title="Comment imprimer à la bonne échelle">Aide</button>
+    <button id="btnPrintTop" class="primary" type="button">
+      <svg viewBox="0 0 24 24" aria-hidden="true" class="ico"><path d="M7 9V4h10v5M7 18H5a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-2M7 14h10v7H7z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>
+      Imprimer
+    </button>
+  </div>
+</header>
+
+<main class="app">
+
+  <!-- ───────────────────────── Réglages ───────────────────────── -->
+  <aside class="panel" aria-label="Réglages">
+
+    <section class="step">
+      <div class="step-head"><span class="num">1</span><h2>Images</h2><span id="imgCount" class="pill">0</span></div>
+
+      <div id="dropzone" class="dropzone" tabindex="0" role="button" aria-label="Ajouter des images">
+        <svg viewBox="0 0 24 24" aria-hidden="true" class="drop-ico"><path d="M12 16V5m0 0L7.5 9.5M12 5l4.5 4.5M5 16v2a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <div>
+          <strong>Déposez vos images ici</strong>
+          <span>ou cliquez pour choisir · JPG, PNG, WebP, HEIC…</span>
+        </div>
+        <input id="fileInput" type="file" accept="image/*" multiple hidden />
+      </div>
+
+      <ul id="itemList" class="items" hidden></ul>
+      <button id="btnClear" class="link" type="button" hidden>Tout retirer</button>
+    </section>
+
+    <section class="step">
+      <div class="step-head"><span class="num">2</span><h2>Dimension de chaque image</h2></div>
+
+      <div class="field-row">
+        <label class="field">
+          <span>Largeur</span>
+          <input id="fW" type="text" inputmode="decimal" autocomplete="off" aria-label="Largeur" />
+        </label>
+        <span class="times" aria-hidden="true">×</span>
+        <label class="field">
+          <span>Hauteur</span>
+          <input id="fH" type="text" inputmode="decimal" autocomplete="off" aria-label="Hauteur" />
+        </label>
+        <label class="field unit">
+          <span>Unité</span>
+          <select id="fUnit" aria-label="Unité">
+            <option value="mm">mm</option>
+            <option value="cm">cm</option>
+            <option value="in">po</option>
+          </select>
+        </label>
+      </div>
+
+      <div class="chips" id="presets" role="group" aria-label="Dimensions courantes"></div>
+
+      <div class="segmented" role="radiogroup" aria-label="Ajustement de l'image dans sa case">
+        <button type="button" data-fit="cover" role="radio" aria-checked="true">Remplir la case</button>
+        <button type="button" data-fit="contain" role="radio" aria-checked="false">Image entière</button>
+      </div>
+      <p class="hint" id="fitHint">L'image remplit la case exacte ; le surplus est rogné.</p>
+    </section>
+
+    <section class="step">
+      <div class="step-head"><span class="num">3</span><h2>Feuille &amp; mise en page</h2></div>
+
+      <div class="field-row two">
+        <label class="field">
+          <span>Papier</span>
+          <select id="fFormat">
+            <option value="letter">Letter · 8,5 × 11 po</option>
+            <option value="a4">A4 · 210 × 297 mm</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>Marge (<span class="u-label">mm</span>)</span>
+          <input id="fMargin" type="text" inputmode="decimal" autocomplete="off" />
+        </label>
+        <label class="field">
+          <span>Espacement (<span class="u-label">mm</span>)</span>
+          <input id="fGap" type="text" inputmode="decimal" autocomplete="off" />
+        </label>
+      </div>
+
+      <div class="checks">
+        <label class="check"><input type="checkbox" id="cOrient" checked /><span>Optimiser l'orientation de la feuille<em>Choisit portrait ou paysage selon ce qui rentre le plus d'images.</em></span></label>
+        <label class="check"><input type="checkbox" id="cRotate" checked /><span>Pivoter les images pour mieux remplir<em>Mode « Image entière » seulement.</em></span></label>
+        <label class="check"><input type="checkbox" id="cCut" checked /><span>Traits de coupe<em>Un filet fin autour de chaque case.</em></span></label>
+        <label class="check"><input type="checkbox" id="cRuler" checked /><span>Règle de calibrage<em>100 mm (ou 4 po) imprimés pour vérifier l'échelle.</em></span></label>
+      </div>
+    </section>
+
+    <section class="step actions">
+      <button id="btnPrint" class="primary wide" type="button">
+        <svg viewBox="0 0 24 24" aria-hidden="true" class="ico"><path d="M7 9V4h10v5M7 18H5a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-2M7 14h10v7H7z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>
+        Imprimer
+      </button>
+      <button id="btnReset" class="ghost wide" type="button">Réinitialiser les réglages</button>
+    </section>
+  </aside>
+
+  <!-- ───────────────────────── Aperçu ───────────────────────── -->
+  <section class="preview" aria-label="Aperçu de la feuille">
+    <div class="preview-bar">
+      <div id="stats" class="stats">Ajoutez des images pour commencer.</div>
+      <div class="pager" id="pager" hidden>
+        <button id="pgPrev" class="icon-btn" type="button" aria-label="Feuille précédente">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 6 8.5 12l6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+        <span id="pgLabel">1 / 1</span>
+        <button id="pgNext" class="icon-btn" type="button" aria-label="Feuille suivante">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+      </div>
+      <div id="zoom" class="zoom"></div>
+    </div>
+
+    <div class="stage-wrap" id="stageWrap">
+      <div class="stage" id="stage"></div>
+      <div id="empty" class="empty">
+        <svg viewBox="0 0 64 64" aria-hidden="true"><rect x="14" y="6" width="36" height="52" rx="3" fill="none" stroke="currentColor" stroke-width="1.5" opacity=".5"/><rect x="20" y="13" width="10" height="10" rx="1.5" fill="currentColor" opacity=".35"/><rect x="34" y="13" width="10" height="10" rx="1.5" fill="currentColor" opacity=".2"/><rect x="20" y="27" width="10" height="14" rx="1.5" fill="currentColor" opacity=".2"/><rect x="34" y="27" width="10" height="14" rx="1.5" fill="currentColor" opacity=".35"/><rect x="20" y="45" width="24" height="6" rx="1.5" fill="currentColor" opacity=".18"/></svg>
+        <p><strong>Votre feuille est vide</strong><span>Ajoutez des images, choisissez leur dimension, puis imprimez.</span></p>
+      </div>
+    </div>
+
+    <div class="alert" id="alert" hidden role="alert"></div>
+
+    <p class="footer-hint">À l'impression : <b>échelle 100 %</b> (Taille réelle), <b>marges : Aucune</b>, en-têtes désactivés. La règle imprimée permet de vérifier au millimètre.</p>
+  </section>
+</main>
+
+<!-- Feuilles destinées à l'impression (générées en mm exacts) -->
+<div id="printRoot" aria-hidden="true"></div>
+
+<!-- Modale avant impression -->
+<div id="modal" class="modal-backdrop" hidden>
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+    <h3 id="modalTitle">Avant d'imprimer</h3>
+    <p class="modal-sub">Dans la fenêtre d'impression du navigateur, vérifiez ces 3 réglages :</p>
+    <ol class="modal-steps">
+      <li><b>Échelle : 100 %</b><span>« Taille réelle » ou « Personnalisée 100 » — jamais « Ajuster à la page ».</span></li>
+      <li><b>Marges : Aucune</b><span>Les marges sont déjà calculées dans la page.</span></li>
+      <li><b>En-têtes et pieds de page : décochés</b><span>Pour éviter l'URL et la date dans les coins.</span></li>
+    </ol>
+    <div class="modal-actions">
+      <label class="check small"><input type="checkbox" id="noMoreModal" /><span>Ne plus afficher cette étape</span></label>
+      <div class="spacer"></div>
+      <button id="modalCancel" class="ghost" type="button">Annuler</button>
+      <button id="modalGo" class="primary" type="button">Imprimer maintenant</button>
+    </div>
+  </div>
+</div>
+
+<!-- Modale d'aide -->
+<div id="help" class="modal-backdrop" hidden>
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="helpTitle">
+    <h3 id="helpTitle">Comment ça marche</h3>
+    <ol class="modal-steps">
+      <li><b>Ajoutez vos images</b><span>Glissez-déposez, collez (Ctrl+V) ou cliquez pour parcourir. L'ordre de la liste est l'ordre d'impression : glissez les lignes pour réordonner, indiquez le nombre de copies (×) au besoin.</span></li>
+      <li><b>Dimension exacte</b><span>Entrez la largeur et la hauteur en mm, cm ou pouces. « Remplir la case » rogne le surplus pour que l'image occupe exactement la case ; « Image entière » laisse l'image complète dans la case (marges blanches possibles).</span></li>
+      <li><b>Imprimez</b><span>L'application remplit chaque feuille automatiquement (grille centrée, portrait ou paysage selon ce qui rentre le plus). Dans la fenêtre d'impression : échelle 100 %, marges Aucune, en-têtes décochés.</span></li>
+    </ol>
+    <p class="modal-note">Vérification : la règle imprimée en bas de page doit mesurer <b>100 mm</b> (ou <b>4 po</b> en mode impérial). Si ce n'est pas le cas, l'échelle d'impression n'est pas à 100 %.</p>
+    <div class="modal-actions"><div class="spacer"></div><button id="helpClose" class="primary" type="button">Compris</button></div>
+  </div>
+</div>
+
+<div id="toast" class="toast" hidden></div>
+
+<script src="app.js"></script>
+</body>
+</html>

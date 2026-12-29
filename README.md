@@ -1,0 +1,92 @@
+# Planche d'impression
+
+Application web locale (aucune dépendance, aucun build) pour imprimer **plusieurs images
+sur une même feuille Letter ou A4, à une dimension exacte en mm, cm ou pouces**, et
+remplir automatiquement la feuille avant d'imprimer.
+
+## Démarrer
+
+- **Le plus simple** : ouvrir `index.html` dans Chrome ou Edge (double-clic).
+  Tout fonctionne, y compris l'impression.
+- **Avec le serveur local** (pour installer l'app comme PWA et l'utiliser hors-ligne) :
+
+  ```bash
+  node server.js          # http://localhost:5180
+  # ou : npm start
+  ```
+
+## Utilisation (3 étapes)
+
+1. **Images** — glisser-déposer, coller (`Ctrl+V`) ou cliquer pour choisir plusieurs
+   fichiers. L'ordre de la liste est l'ordre d'impression : glisser les lignes pour
+   réordonner, indiquer le nombre de copies (`×N`) pour répéter une image.
+2. **Dimension** — largeur × hauteur en **mm**, **cm** ou **po** (les préréglages
+   2 × 3, 3 × 4, 4 × 6, 5 × 7, 2 × 2 et 3,5 × 2 po sont convertis dans l'unité choisie).
+   - *Remplir la case* : l'image occupe exactement la case, le surplus est rogné.
+   - *Image entière* : l'image est réduite pour tenir dans la case (bandes blanches
+     possibles), et pivotée automatiquement de 90° si cela remplit mieux.
+3. **Feuille & mise en page** — papier Letter (8,5 × 11 po) ou A4, marge, espacement,
+   traits de coupe, règle de calibrage. L'app calcule la grille (colonnes × rangées),
+   choisit le portrait ou le paysage qui rentre le plus d'images, centre la grille et
+   répartit le reste sur les feuilles suivantes. Cliquer **Imprimer**.
+
+## Impression à la bonne échelle
+
+Dans la fenêtre d'impression du navigateur :
+
+| Réglage | Valeur |
+| --- | --- |
+| Échelle | **100 %** (« Taille réelle ») — jamais « Ajuster à la page » |
+| Marges | **Aucune** |
+| En-têtes et pieds de page | **décochés** |
+
+La **règle de calibrage** imprimée au bas de chaque feuille mesure exactement **100 mm**
+(ou **101,6 mm = 4 po** en mode impérial) : c'est le témoin de contrôle. Si elle ne mesure
+pas la bonne longueur, l'échelle d'impression n'était pas à 100 %.
+
+## Comment ça marche (technique)
+
+- Toutes les dimensions physiques sont conservées en **millimètres** dans l'état, puis
+  écrites telles quelles dans le DOM (`width: 50.8mm`). La feuille d'impression est un
+  `<div>` de `215.9mm × 279.4mm` (Letter) ou `210mm × 297mm` (A4), avec
+  `@page { size: …; margin: 0 }` injecté dynamiquement selon l'orientation retenue.
+- Le DOM d'impression (`#printRoot`) est séparé de l'aperçu écran : en `@media print`,
+  tout est masqué sauf `#printRoot`, une feuille par page (`break-after: page`).
+- Les portraits/paysages sont comparés (`floor((utile + espacement) / (case + espacement))`)
+  et la grille la plus dense gagne ; la grille est centrée sur la page.
+- Les images sont positionnées en absolu dans une case `overflow: hidden`
+  (`object-fit: cover` ou `contain`) ; la rotation 90° utilise un conteneur aux dimensions
+  inversées tourné autour de son centre.
+- Aucune image n'est ré-encodée : les `blob:` URLs sont utilisées directement, donc la
+  qualité d'origine est conservée.
+- La PWA (`manifest.webmanifest`, `sw.js`) met en cache la coquille en « réseau d'abord » :
+  les mises à jour sont prises immédiatement, et l'app reste utilisable hors-ligne.
+
+## Vérifications faites
+
+- Géométrie mesurée dans le DOM en média `print` : cases **50,800 × 76,200 mm** exactes,
+  grille centrée, feutres dans les marges ; feuille **279,4 × 215,9 mm**.
+- PDF réel produit par Chrome (`Page.printToPDF`, `preferCSSPageSize`) analysé avec PyMuPDF :
+  - Letter paysage : pages **792 × 612 pt = 279,40 × 215,90 mm**, 10 images de
+    **50,8 × 76,2 mm** sur la page 1, 2 sur la page 2 (aucune page blanche en trop) ;
+  - Letter portrait 3 × 4 po : **612 × 792 pt**, 4 images de 76,2 × 101,6 mm, 3 pages ;
+  - A4, 2 × 2 po, 16 copies : **594,96 × 841,92 pt**, 15 images de 50,8 × 50,8 mm puis 1 ;
+  - mode « image entière » 4 × 6 po : images 101,6 × 152,4 mm, portraits paysages pivotés
+    (bbox 101,6 × 101,6 mm pour un carré centré), 6 pages de 2.
+  - Écart maximal observé sur une dimension : **0,1 mm** (arrondi au pixel de Chrome).
+- Règle de calibrage lue dans le PDF : **99,987 mm** (cible 100 mm) et **101,586 mm**
+  (cible 101,6 mm).
+- Parcours navigateur : ajout de 12 images, préréglages, changement d'unité (conversion
+  sans perte de taille physique), copies, navigation de pages, tri par glisser-déposer,
+  retrait, tout retirer, réinitialisation, alerte « ne rentre pas », garde-fou 400 images
+  par feuille, modales, ouverture en `file://` — **zéro erreur JavaScript**.
+
+## Fichiers
+
+| Fichier | Rôle |
+| --- | --- |
+| `index.html` | structure de l'interface (réglages + aperçu + modales) |
+| `styles.css` | thème sombre, composants, styles d'impression |
+| `app.js` | état, calcul de la grille, rendu de l'aperçu et des feuilles d'impression |
+| `server.js` | serveur statique sans dépendance (port 5180) |
+| `manifest.webmanifest`, `sw.js`, `icon*.png/svg` | installation PWA et hors-ligne |

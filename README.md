@@ -24,8 +24,9 @@ remplir automatiquement la feuille avant d'imprimer.
    fichiers. L'ordre de la liste est l'ordre d'impression : glisser les lignes pour
    réordonner, indiquer le nombre de copies (`×N`) pour répéter une image.
    **Chaque ligne a ses propres réglages** : *Remplir / Entier* (l'ajustement de cette
-   image, qui remplace le défaut) et deux boutons ↺ ↻ pour la **pivoter de 90°**
-   (0 → 90 → 180 → 270) ; le degré affiché (ex. `90°`) remet la rotation à 0°.
+   image, qui remplace le défaut), deux boutons ↺ ↻ pour la **pivoter de 90°**
+   (0 → 90 → 180 → 270 ; le degré affiché remet la rotation à 0°) et le bouton
+   **déplacer** pour la sortir de la grille et la poser librement sur la feuille.
 2. **Dimension** — largeur × hauteur en **mm**, **cm** ou **po** (les préréglages
    2 × 3, 3 × 4, 4 × 6, 5 × 7, 2 × 2 et 3,5 × 2 po sont convertis dans l'unité choisie).
    - *Remplir la case* (défaut) : l'image occupe exactement la case, le surplus est rogné.
@@ -35,6 +36,13 @@ remplir automatiquement la feuille avant d'imprimer.
    Portrait / Paysage**, marge, espacement, rotation automatique, traits de coupe, règle
    de calibrage. L'app calcule la grille (colonnes × rangées), centre la grille et
    répartit le reste sur les feuilles suivantes. Cliquer **Imprimer**.
+4. **Déplacer / redimensionner une image** — dans l'aperçu, cliquer une image : elle
+   s'entoure de 8 poignées. La **glisser** la déplace (elle devient « libre », les autres
+   se replacent en grille), **tirer une poignée** change sa largeur / sa hauteur
+   (`Maj` = garder les proportions). La barre au-dessus de l'aperçu affiche **X, Y, L, H**
+   en mm/cm/po et permet de les taper pour une valeur exacte ; **Retour à la grille**
+   la remet dans le flux. Une image libre ne consomme pas de case et garde une seule
+   copie ; elle est bornée à l'intérieur de la feuille.
 
 ## Impression à la bonne échelle
 
@@ -64,6 +72,12 @@ pas la bonne longueur, l'échelle d'impression n'était pas à 100 %.
   (`object-fit: cover` ou `contain`) ; la rotation totale = quart de tour automatique
   (mode « image entière ») + rotation manuelle de l'image, appliquée par un conteneur
   centré dont largeur/hauteur s'échangent à 90° / 270°.
+- **Deux régimes de placement** : les images sans `item.pos` remplissent la grille
+  (colonnes × rangées, centrée) ; les images avec `item.pos = { page, x, y, w, h }`
+  (mm) sont posées en absolu, hors grille, et gardent leur propre taille. Le glisser
+  et les poignées travaillent en pixels d'écran convertis en mm via le rectangle rendu
+  de la feuille (`pxParMm = largeurRendue / 279.4`), avec aimantation aux marges, au
+  centre et aux bords des autres images libres (tolérance 2 mm, pas de 0,5 mm).
 - Aucune image n'est ré-encodée : les `blob:` URLs sont utilisées directement, donc la
   qualité d'origine est conservée.
 - La PWA (`manifest.webmanifest`, `sw.js`) met en cache la coquille en « réseau d'abord » :
@@ -91,6 +105,17 @@ pas la bonne longueur, l'échelle d'impression n'était pas à 100 %.
     global → toutes les exceptions effacées.
 - Orientation forcée : Paysage → `@page 279.4mm 215.9mm` (5 × 2 = 10/feuille) ; Portrait →
   `@page 215.9mm 279.4mm` (3 × 3 = 9/feuille).
+- Placement libre (PDF Letter paysage relu) : image libre à (10, 10) mm de 60 × 90 → bbox
+  PDF **10,05 / 10,05 / 60,06 / 89,96 mm** ; image libre à (150, 15) de 40 × 40 → **150,01 /
+  15,08 / 39,97 / 39,95 mm** ; les cases de la grille restent exactes (50,8 × 76,2 mm) et
+  aucune poignée ni contour de sélection n'apparaît dans le PDF.
+- Glisser / poignées (événements `PointerEvent` réels sur l'aperçu) : déplacement souris →
+  x 27 / y 44,5 mm (aimanté au pas de 0,5 mm) ; poignée SE +40 px → largeur 63,8 mm ;
+  poignée O −30 px → x 17,2 et largeur 73,6 mm ; poignée N −20 px → y 38,0 et hauteur
+  82,7 mm ; SE + `Maj` → 93,1 × 104,7 mm (rapport 0,8897 conservé) ; champs X/Y/L/H bornés
+  à la page (x=500 → 219,4 ; L=999 → 279,4) ; « Retour à la grille » et bouton de ligne
+  re-basculent l'image ; copie ×3 + glissement → 1 copie libre ; image libre page 2 →
+  2 feuilles, 1 cellule sur la feuille 2.
 - Parcours navigateur : ajout de 12 images, préréglages, changement d'unité (conversion
   sans perte de taille physique), copies, navigation de pages, tri par glisser-déposer,
   retrait, tout retirer, réinitialisation, alerte « ne rentre pas », garde-fou 400 images

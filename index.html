@@ -52,7 +52,7 @@
       </div>
 
       <ul id="itemList" class="items" hidden></ul>
-      <p class="hint" id="itemsHint" hidden>Sur chaque ligne, <b>Remplir / Entier</b> et les deux boutons de rotation ne changent que cette image (le degré affiché remet à 0°). L'étape 2 sert de défaut.</p>
+      <p class="hint" id="itemsHint" hidden>Sur chaque ligne : <b>Remplir / Entier</b>, rotation (le degré remet à 0°) et le bouton <b>déplacer</b> (flèches) pour poser l'image librement sur la feuille. L'étape 2 sert de défaut.</p>
       <button id="btnClear" class="link" type="button" hidden>Tout retirer</button>
     </section>
 
@@ -151,6 +151,19 @@
       <div id="zoom" class="zoom"></div>
     </div>
 
+    <div class="freetools" id="freeTools" hidden>
+      <span class="ft-name" id="ftName"></span>
+      <span class="ft-note" id="ftNote"></span>
+      <span class="ft-numeric" id="ftNumeric">
+        <label class="ft-field"><span>X</span><input id="ftX" type="text" inputmode="decimal" autocomplete="off" aria-label="Position horizontale" /></label>
+        <label class="ft-field"><span>Y</span><input id="ftY" type="text" inputmode="decimal" autocomplete="off" aria-label="Position verticale" /></label>
+        <label class="ft-field"><span>L</span><input id="ftW" type="text" inputmode="decimal" autocomplete="off" aria-label="Largeur" /></label>
+        <label class="ft-field"><span>H</span><input id="ftH" type="text" inputmode="decimal" autocomplete="off" aria-label="Hauteur" /></label>
+        <span class="ft-unit u-label">mm</span>
+      </span>
+      <button id="ftUnpin" class="ghost small" type="button">Retour à la grille</button>
+    </div>
+
     <div class="stage-wrap" id="stageWrap">
       <div class="stage" id="stage"></div>
       <div id="empty" class="empty">
@@ -161,7 +174,7 @@
 
     <div class="alert" id="alert" hidden role="alert"></div>
 
-    <p class="footer-hint">À l'impression : <b>échelle 100 %</b> (Taille réelle), <b>marges : Aucune</b>, en-têtes désactivés. La règle imprimée permet de vérifier au millimètre.</p>
+    <p class="footer-hint">Aperçu : clique une image, <b>glisse-la</b> pour la déplacer, tire ses <b>poignées</b> pour la redimensionner (Maj = proportions). À l'impression : <b>échelle 100 %</b> (Taille réelle), <b>marges : Aucune</b>, en-têtes désactivés.</p>
   </section>
 </main>
 
@@ -194,6 +207,7 @@
     <ol class="modal-steps">
       <li><b>Ajoutez vos images</b><span>Glissez-déposez, collez (Ctrl+V) ou cliquez pour parcourir. L'ordre de la liste est l'ordre d'impression : glissez les lignes pour réordonner, indiquez le nombre de copies (×) au besoin. Sur chaque ligne, <b>Remplir / Entier</b> choisit l'ajustement de cette image et <b>↺ ↻</b> la fait pivoter de 90° (le degré affiché remet à 0°).</span></li>
       <li><b>Dimension exacte</b><span>Entrez la largeur et la hauteur en mm, cm ou pouces. « Remplir la case » rogne le surplus pour que l'image occupe exactement la case ; « Image entière » laisse l'image complète dans la case (marges blanches possibles). Ce choix est le défaut : chaque image peut le remplacer dans la liste. L'orientation de la feuille peut être forcée à Portrait ou Paysage, ou laissée en Auto.</span></li>
+      <li><b>Placez et redimensionnez</b><span>Dans l'aperçu, clique une image : elle s'entoure de poignées. Glisse-la pour la déplacer — elle devient « libre » et les autres se replacent en grille dans l'ordre de la liste ; tire une poignée pour changer sa largeur ou sa hauteur (Maj = garder les proportions). La barre au-dessus de l'aperçu affiche et permet de taper les valeurs exactes X, Y, L, H. « Retour à la grille » la remet dans le flux automatique.</span></li>
       <li><b>Imprimez</b><span>L'application remplit chaque feuille automatiquement (grille centrée, portrait ou paysage selon ce qui rentre le plus). Dans la fenêtre d'impression : échelle 100 %, marges Aucune, en-têtes décochés.</span></li>
     </ol>
     <p class="modal-note">Vérification : la règle imprimée en bas de page doit mesurer <b>100 mm</b> (ou <b>4 po</b> en mode impérial). Si ce n'est pas le cas, l'échelle d'impression n'est pas à 100 %.</p>

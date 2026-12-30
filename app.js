@@ -53,6 +53,7 @@ let resizeTimer = null;
 const $ = (sel) => document.querySelector(sel);
 const U = {};
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const round3 = (v) => Math.round(v * 1000) / 1000;
 
 function fmtNum(n) {
   const r = Math.round(n * 1000) / 1000;
@@ -66,8 +67,6 @@ function parseNum(str) {
   const n = parseFloat(str.trim().replace(',', '.').replace(/\s+/g, ''));
   return Number.isFinite(n) ? n : NaN;
 }
-function totalSlots() { return state.items.reduce((a, it) => a + it.copies, 0); }
-
 function toast(msg) {
   const el = $('#toast');
   el.textContent = msg;
@@ -77,15 +76,25 @@ function toast(msg) {
 }
 
 /* ────────────────────────── Disposition ────────────────────────── */
-/* Calcule la grille : combien de colonnes/rangées tiennent sur la feuille, dans les
-   deux orientations si l'optimisation est active, et garde celle qui donne le plus
-   d'images par feuille. La grille est centrée sur la page. */
+/* Deux régimes cohabitent :
+   - images « auto » : elles remplissent la grille calculée (colonnes × rangées) ;
+   - images « libres » (item.pos) : posées à des coordonnées mm exactes sur une feuille
+     donnée avec leur propre largeur/hauteur — elles ne consomment pas de case. */
+
+function autoSlots() {
+  const out = [];
+  for (const it of state.items) if (!it.pos) for (let i = 0; i < it.copies; i++) out.push(it);
+  return out;
+}
+
+/* Calcule la grille (portrait et paysage comparés selon le réglage d'orientation), garde
+   la plus dense, centre la grille, puis borne les images libres à l'intérieur de la page. */
 function computeLayout() {
   const base = FORMATS[state.pageFormat] || FORMATS.letter;
   const margin = state.ruler ? Math.max(state.margin, 8) : state.margin;
   const gap = Math.max(0, state.gap);
   const cw = state.cellW, ch = state.cellH;
-  const total = totalSlots();
+  const autoCount = autoSlots().length;
 
   const tryOri = (pw, ph, rotated) => {
     const uw = pw - 2 * margin, uh = ph - 2 * margin;
@@ -106,25 +115,43 @@ function computeLayout() {
   const tooMany = per > MAX_PER_PAGE;
   if (tooMany) { cols = 0; rows = 0; per = 0; }
 
+  /* Images libres : bornées dans la page ; l'état est réécrit pour que les champs
+     affichés montrent exactement ce qui sera imprimé. */
+  const pinned = [];
+  let pinnedPages = 0;
+  for (const it of state.items) {
+    const p = it.pos;
+    if (!p) continue;
+    const page = Math.max(0, p.page | 0);
+    const w = clamp(p.w || cw || MIN_MM, MIN_MM, best.pw);
+    const h = clamp(p.h || ch || MIN_MM, MIN_MM, best.ph);
+    const pos = {
+      page,
+      x: round3(clamp(p.x || 0, 0, best.pw - w)),
+      y: round3(clamp(p.y || 0, 0, best.ph - h)),
+      w: round3(w),
+      h: round3(h),
+    };
+    it.pos = pos;
+    pinned.push({ item: it, page, x: pos.x, y: pos.y, w: pos.w, h: pos.h });
+    pinnedPages = Math.max(pinnedPages, page + 1);
+  }
+
   const gridW = cols ? cols * cw + (cols - 1) * gap : 0;
   const gridH = rows ? rows * ch + (rows - 1) * gap : 0;
+  const autoPages = (per > 0 && autoCount > 0) ? Math.ceil(autoCount / per) : 0;
+  const pages = Math.max(1, autoPages, pinnedPages);
 
   return {
-    ...best, cols, rows, per, tooMany,
-    margin, gap, cw, ch, total,
-    pages: per > 0 ? Math.max(1, Math.ceil(total / per)) : 1,
-    gridW, gridH,
+    ...best, cols, rows, per, tooMany, margin, gap, cw, ch,
+    autoCount, pinned, pinnedCount: pinned.length,
+    total: autoCount + pinned.length,
+    pages, gridW, gridH,
     usableW: best.pw - 2 * margin,
     usableH: best.ph - 2 * margin,
     x0: (best.pw - gridW) / 2,
     y0: (best.ph - gridH) / 2,
   };
-}
-
-function buildSlots() {
-  const out = [];
-  for (const it of state.items) for (let i = 0; i < it.copies; i++) out.push(it);
-  return out;
 }
 
 /* Ajustement effectif d'une image : son choix propre, sinon le réglage global. */
@@ -134,11 +161,11 @@ function fitFor(item) {
 
 /* Rotation totale en degrés : quart de tour automatique (mode « image entière »)
    + rotation manuelle propre à l'image (item.rot = 0 | 90 | 180 | 270). */
-function rotationFor(item, L) {
+function rotationFor(item, cw, ch) {
   let auto = 0;
   if (state.autoRotate && fitFor(item) === 'contain' && item.w && item.h) {
-    const s0 = Math.min(L.cw / item.w, L.ch / item.h);
-    const s1 = Math.min(L.cw / item.h, L.ch / item.w);
+    const s0 = Math.min(cw / item.w, ch / item.h);
+    const s1 = Math.min(cw / item.h, ch / item.w);
     if (s1 > s0 * 1.02) auto = 90;
   }
   return (auto + (item.rot || 0)) % 360;
@@ -183,6 +210,48 @@ function buildRuler(L) {
   return svg;
 }
 
+/* Remplit une case : image + ajustement + rotation + trait de coupe (dimensions en mm).
+   Utilisé à la construction et pendant le redimensionnement à la souris. */
+function fillCell(cell, item, w, h) {
+  cell.innerHTML = '';
+  const img = document.createElement('img');
+  img.src = item.url;
+  img.alt = item.name;
+  img.draggable = false;
+  img.decoding = 'sync';
+  img.className = fitFor(item) === 'cover' ? 'fit-cover' : 'fit-contain';
+
+  const angle = rotationFor(item, w, h);
+  if (angle) {
+    const swap = angle % 180 !== 0;   // 90° / 270° : le cadre tourne, largeur et hauteur s'échangent
+    const box = document.createElement('div');
+    box.className = 'rot';
+    box.style.width = (swap ? h : w) + 'mm';
+    box.style.height = (swap ? w : h) + 'mm';
+    box.style.transform = `translate(-50%,-50%) rotate(${angle}deg)`;
+    box.appendChild(img);
+    cell.appendChild(box);
+  } else {
+    cell.appendChild(img);
+  }
+
+  if (state.cutLines) {
+    const cut = document.createElement('i');
+    cut.className = 'cutline';
+    cell.appendChild(cut);
+  }
+}
+
+function buildCell(item, x, y, w, h, pinned) {
+  const cell = document.createElement('div');
+  cell.className = 'cell';
+  cell.dataset.id = String(item.id);
+  if (pinned) cell.dataset.pinned = '1';
+  cell.style.cssText = `left:${x}mm;top:${y}mm;width:${w}mm;height:${h}mm`;
+  fillCell(cell, item, w, h);
+  return cell;
+}
+
 /* Construit une feuille (aperçu ou impression) en unités mm exactes. */
 function buildSheet(L, pageIdx) {
   const sheet = document.createElement('div');
@@ -190,47 +259,21 @@ function buildSheet(L, pageIdx) {
   sheet.style.width = L.pw + 'mm';
   sheet.style.height = L.ph + 'mm';
 
-  const start = pageIdx * L.per;
-  const count = Math.min(L.per, flat.length - start);
-
-  for (let i = 0; i < count; i++) {
-    const item = flat[start + i];
-    const col = i % L.cols;
-    const row = (i / L.cols) | 0;
-    const x = L.x0 + col * (L.cw + L.gap);
-    const y = L.y0 + row * (L.ch + L.gap);
-
-    const cell = document.createElement('div');
-    cell.className = 'cell';
-    cell.style.cssText = `left:${x}mm;top:${y}mm;width:${L.cw}mm;height:${L.ch}mm`;
-
-    const img = document.createElement('img');
-    img.src = item.url;
-    img.alt = item.name;
-    img.draggable = false;
-    img.decoding = 'sync';
-    img.className = fitFor(item) === 'cover' ? 'fit-cover' : 'fit-contain';
-
-    const angle = rotationFor(item, L);
-    if (angle) {
-      const swap = angle % 180 !== 0;   // 90° / 270° : le cadre tourne, largeur et hauteur s'échangent
-      const box = document.createElement('div');
-      box.className = 'rot';
-      box.style.width = (swap ? L.ch : L.cw) + 'mm';
-      box.style.height = (swap ? L.cw : L.ch) + 'mm';
-      box.style.transform = `translate(-50%,-50%) rotate(${angle}deg)`;
-      box.appendChild(img);
-      cell.appendChild(box);
-    } else {
-      cell.appendChild(img);
+  if (L.per > 0) {
+    const start = pageIdx * L.per;
+    const count = Math.max(0, Math.min(L.per, flat.length - start));
+    for (let i = 0; i < count; i++) {
+      const item = flat[start + i];
+      const col = i % L.cols;
+      const row = (i / L.cols) | 0;
+      sheet.appendChild(buildCell(item,
+        L.x0 + col * (L.cw + L.gap),
+        L.y0 + row * (L.ch + L.gap),
+        L.cw, L.ch, false));
     }
-
-    if (state.cutLines) {
-      const cut = document.createElement('i');
-      cut.className = 'cutline';
-      cell.appendChild(cut);
-    }
-    sheet.appendChild(cell);
+  }
+  for (const p of L.pinned) {
+    if (p.page === pageIdx) sheet.appendChild(buildCell(p.item, p.x, p.y, p.w, p.h, true));
   }
 
   if (state.ruler) sheet.appendChild(buildRuler(L));
@@ -239,17 +282,20 @@ function buildSheet(L, pageIdx) {
 
 /* ────────────────────────── Rendu ────────────────────────── */
 function render() {
+  flat = autoSlots();
   lastLayout = computeLayout();
-  flat = buildSlots();
 
+  if (state.selected != null && !state.items.some((it) => it.id === state.selected)) state.selected = null;
   if (state.page > lastLayout.pages - 1) state.page = Math.max(0, lastLayout.pages - 1);
   if (state.page < 0) state.page = 0;
 
   renderStats(lastLayout);
   renderAlert(lastLayout);
+  syncFreeTools(lastLayout);     // avant l'aperçu : la barre change la hauteur disponible
   renderPreview(lastLayout);
   renderPrint(lastLayout);
   applyPageStyle(lastLayout);
+  markSelectedRow();
   saveSettings();
 }
 
@@ -261,16 +307,18 @@ function renderStats(L) {
     pager.hidden = true;
     return;
   }
-  if (!L.per) {
+  if (L.autoCount > 0 && !L.per) {
     el.innerHTML = '<b>Aucune image ne rentre</b> dans cette feuille avec ces réglages.';
     pager.hidden = true;
     return;
   }
   const orient = L.rotated ? 'paysage' : 'portrait';
-  el.innerHTML =
-    `<b>${L.per}</b> image${L.per > 1 ? 's' : ''} par feuille` +
-    `<span class="sep">·</span>grille ${L.cols} × ${L.rows}` +
-    `<span class="sep">·</span><b>${L.pages}</b> feuille${L.pages > 1 ? 's' : ''} (${orient})`;
+  const parts = [];
+  if (L.per) parts.push(`<b>${L.per}</b> image${L.per > 1 ? 's' : ''} par feuille`);
+  if (L.per) parts.push(`grille ${L.cols} × ${L.rows}`);
+  if (L.pinnedCount) parts.push(`<b>${L.pinnedCount}</b> libre${L.pinnedCount > 1 ? 's' : ''}`);
+  parts.push(`<b>${L.pages}</b> feuille${L.pages > 1 ? 's' : ''} (${orient})`);
+  el.innerHTML = parts.join('<span class="sep">·</span>');
   pager.hidden = L.pages < 2;
   $('#pgLabel').textContent = `${state.page + 1} / ${L.pages}`;
   $('#pgPrev').disabled = state.page === 0;
@@ -280,9 +328,9 @@ function renderStats(L) {
 function renderAlert(L) {
   const el = $('#alert');
   let msg = '';
-  if (L.total && L.tooMany) {
+  if (L.autoCount && L.tooMany) {
     msg = 'Dimension trop petite : plus de ' + MAX_PER_PAGE + ' images par feuille. Agrandissez la dimension ou réduisez l\'espacement.';
-  } else if (L.total && !L.per) {
+  } else if (L.autoCount && !L.per) {
     const u = UNIT_SUFFIX[state.unit];
     msg = `Une image de ${fmtField(L.cw)} × ${fmtField(L.ch)} ${u} dépasse la zone imprimable (${fmtField(L.usableW)} × ${fmtField(L.usableH)} ${u} max, marges comprises).`;
   } else if (L.cw < MIN_MM || L.ch < MIN_MM) {
@@ -298,17 +346,18 @@ function renderPreview(L) {
   const empty = $('#empty');
   empty.hidden = L.total > 0;
 
-  if (!L.total || !L.per) { stage.style.transform = 'none'; $('#zoom').textContent = ''; return; }
+  if (!L.total || !(L.per || L.pinnedCount)) { stage.style.transform = 'none'; $('#zoom').textContent = ''; return; }
 
   const sheet = buildSheet(L, state.page);
   sheet.classList.add('current');
   stage.appendChild(sheet);
+  applySelection(sheet);
   fitScale(L);
 }
 
 function renderPrint(L) {
   const root = $('#printRoot');
-  if (!L.per || !flat.length) { root.innerHTML = ''; return; }
+  if (!L.total || !(L.per || L.pinnedCount)) { root.innerHTML = ''; return; }
   const frag = document.createDocumentFragment();
   for (let p = 0; p < L.pages; p++) frag.appendChild(buildSheet(L, p));
   root.innerHTML = '';
@@ -335,9 +384,293 @@ function fitScale(L) {
   $('#zoom').textContent = `aperçu ${Math.round(scale * 100)} %`;
 }
 
+/* ────────────────────────── Placement libre ────────────────────────── */
+/* Une image « libre » porte item.pos = { page, x, y, w, h } en mm. On la déplace en la
+   glissant dans l'aperçu et on la redimensionne par ses 8 poignées (Maj = garder les
+   proportions). La barre au-dessus de l'aperçu donne les valeurs exactes X/Y/L/H. */
+
+function markSelectedRow() {
+  document.querySelectorAll('#itemList .item').forEach((li) => {
+    li.classList.toggle('selected', Number(li.dataset.id) === state.selected);
+  });
+}
+
+function refreshSelection() {
+  if (lastLayout) {
+    syncFreeTools(lastLayout);   // la barre peut apparaître/disparaître : avant l'aperçu
+    renderPreview(lastLayout);
+  }
+  markSelectedRow();
+}
+
+function selectItem(id) {
+  state.selected = id;
+  refreshSelection();
+}
+
+/* Contour + 8 poignées autour de la case sélectionnée (aperçu seulement). */
+function applySelection(sheet) {
+  if (state.selected == null) return;
+  const cell = sheet.querySelector(`.cell[data-id="${state.selected}"]`);
+  if (!cell) return;
+  cell.classList.add('sel');
+  const box = document.createElement('div');
+  box.className = 'selbox';
+  box.style.cssText = `left:${cell.style.left};top:${cell.style.top};width:${cell.style.width};height:${cell.style.height}`;
+  for (const c of ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w']) {
+    const hd = document.createElement('span');
+    hd.className = 'handle h-' + c;
+    hd.dataset.corner = c;
+    box.appendChild(hd);
+  }
+  sheet.appendChild(box);
+}
+
+function syncFreeTools(L) {
+  const bar = $('#freeTools');
+  if (!bar) return;
+  const it = L ? state.items.find((i) => i.id === state.selected) : null;
+  if (!it) { bar.hidden = true; return; }
+  bar.hidden = false;
+  $('#ftName').textContent = it.name;
+  const numeric = $('#ftNumeric');
+  if (it.pos) {
+    numeric.hidden = false;
+    $('#ftUnpin').hidden = false;
+    $('#ftNote').textContent = '';
+    $('#ftX').value = fmtField(it.pos.x);
+    $('#ftY').value = fmtField(it.pos.y);
+    $('#ftW').value = fmtField(it.pos.w);
+    $('#ftH').value = fmtField(it.pos.h);
+  } else {
+    numeric.hidden = true;
+    $('#ftUnpin').hidden = true;
+    $('#ftNote').textContent = 'En grille — glisse-la dans l\'aperçu pour la déplacer librement, ou tire une poignée pour la redimensionner.';
+  }
+}
+
+function syncFreeToolsLive(g) {
+  const bar = $('#freeTools');
+  if (!bar || bar.hidden) return;
+  if ($('#ftNumeric').hidden) return;
+  $('#ftX').value = fmtField(g.x);
+  $('#ftY').value = fmtField(g.y);
+  $('#ftW').value = fmtField(g.w);
+  $('#ftH').value = fmtField(g.h);
+}
+
+/* Valeurs exactes tapées dans la barre. */
+function applyFreeFields() {
+  const it = state.items.find((i) => i.id === state.selected);
+  const L = lastLayout;
+  if (!it || !it.pos || !L) return;
+  const val = (sel, fallback) => { const v = parseNum($(sel).value); return Number.isFinite(v) ? fromUnit(v) : fallback; };
+  const w = clamp(val('#ftW', it.pos.w), MIN_MM, L.pw);
+  const h = clamp(val('#ftH', it.pos.h), MIN_MM, L.ph);
+  const x = clamp(val('#ftX', it.pos.x), 0, L.pw - w);
+  const y = clamp(val('#ftY', it.pos.y), 0, L.ph - h);
+  it.pos = { page: it.pos.page, x: round3(x), y: round3(y), w: round3(w), h: round3(h) };
+  render();
+}
+
+/* Bascule grille ↔ libre (bouton de la ligne). */
+function togglePin(it) {
+  if (it.pos) {
+    it.pos = null;
+    renderItems();
+    render();
+    return;
+  }
+  const L = lastLayout || computeLayout();
+  const idx = flat.indexOf(it);
+  let pos;
+  if (idx >= 0 && L.per > 0) {
+    const page = Math.floor(idx / L.per);
+    const i = idx % L.per;
+    pos = {
+      page,
+      x: L.x0 + (i % L.cols) * (L.cw + L.gap),
+      y: L.y0 + ((i / L.cols) | 0) * (L.ch + L.gap),
+      w: L.cw, h: L.ch,
+    };
+  } else {
+    const w = Math.min(L.cw || 50, L.pw), h = Math.min(L.ch || 50, L.ph);
+    pos = { page: state.page, x: (L.pw - w) / 2, y: (L.ph - h) / 2, w, h };
+  }
+  it.pos = { page: pos.page, x: round3(pos.x), y: round3(pos.y), w: round3(pos.w), h: round3(pos.h) };
+  if (it.copies > 1) it.copies = 1;
+  state.selected = it.id;
+  if (pos.page !== state.page) state.page = pos.page;
+  renderItems();
+  render();
+  toast('Image libre : glisse-la dans l\'aperçu pour la déplacer, tire une poignée pour la redimensionner.');
+}
+
+/* Aimante une position aux bords utiles (page, marges, centre, autres images libres). */
+function snapAxis(v, size, L, selfId, page, axis) {
+  const pageSize = axis === 'x' ? L.pw : L.ph;
+  const cands = [0, pageSize - size, L.margin, pageSize - L.margin, (pageSize - size) / 2];
+  for (const p of L.pinned) {
+    if (p.item.id === selfId || p.page !== page) continue;
+    const pv = axis === 'x' ? p.x : p.y;
+    const ps = axis === 'x' ? p.w : p.h;
+    cands.push(pv, pv + ps - size, pv + ps / 2 - size / 2, pv - size);
+  }
+  let best = v, bestD = 2;            // tolérance : 2 mm
+  for (const c of cands) {
+    const d = Math.abs(c - v);
+    if (d < bestD) { bestD = d; best = c; }
+  }
+  return clamp(best, 0, Math.max(0, pageSize - size));
+}
+
+/* Nouveau rectangle après le glissement d'une poignée. */
+function resizeRect(orig, corner, dx, dy, keepRatio, L) {
+  const east = corner.includes('e'), west = corner.includes('w');
+  const south = corner.includes('s'), north = corner.includes('n');
+  let x = orig.x, y = orig.y, w = orig.w, h = orig.h;
+  if (east) w = orig.w + dx;
+  if (west) w = orig.w - dx;
+  if (south) h = orig.h + dy;
+  if (north) h = orig.h - dy;
+
+  if (keepRatio && (east || west) && (south || north)) {
+    const ratio = orig.w / orig.h;
+    if (w / orig.w > h / orig.h) h = w / ratio; else w = h * ratio;
+  }
+  w = Math.max(MIN_MM, w);
+  h = Math.max(MIN_MM, h);
+  if (west) x = orig.x + orig.w - w;
+  if (north) y = orig.y + orig.h - h;
+
+  if (x < 0) { w += x; x = 0; }
+  if (y < 0) { h += y; y = 0; }
+  if (x + w > L.pw) w = L.pw - x;
+  if (y + h > L.ph) h = L.ph - y;
+  w = Math.max(MIN_MM, w);
+  h = Math.max(MIN_MM, h);
+  x = clamp(x, 0, L.pw - w);
+  y = clamp(y, 0, L.ph - h);
+  return { x, y, w, h };
+}
+
+let dragState = null;
+
+function updateCellLive(s, g) {
+  const el = s.cellEl;
+  el.style.left = g.x + 'mm';
+  el.style.top = g.y + 'mm';
+  el.style.width = g.w + 'mm';
+  el.style.height = g.h + 'mm';
+  const ang = rotationFor(s.item, g.w, g.h);
+  if (ang !== s.angle) {             // la rotation auto a changé : on reconstruit l'intérieur
+    s.angle = ang;
+    fillCell(el, s.item, g.w, g.h);
+    return;
+  }
+  const box = el.querySelector('.rot');
+  if (box) {
+    const swap = ang % 180 !== 0;
+    box.style.width = (swap ? g.h : g.w) + 'mm';
+    box.style.height = (swap ? g.w : g.h) + 'mm';
+  }
+}
+
+function onStagePointerDown(e) {
+  if (e.pointerType === 'mouse' && e.button !== 0) return;
+  const stage = U.stage;
+  const sheetEl = stage.querySelector('.sheet.current');
+  if (!sheetEl || !lastLayout) return;
+
+  const handle = e.target.closest('.handle');
+  const cell = e.target.closest('.cell');
+  if (!handle && !cell) { selectItem(null); return; }
+
+  const id = handle ? state.selected : Number(cell.dataset.id);
+  const item = state.items.find((it) => it.id === id);
+  if (!item) return;
+  const cellEl = cell || sheetEl.querySelector(`.cell[data-id="${id}"]`);
+  if (!cellEl) return;
+
+  const sr = sheetEl.getBoundingClientRect();
+  const k = sr.width / lastLayout.pw;                 // px d'écran par mm
+  const mmx = (e.clientX - sr.left) / k;
+  const mmy = (e.clientY - sr.top) / k;
+
+  let orig;
+  if (item.pos) orig = { ...item.pos };
+  else {
+    // image encore dans la grille : on part de la case réellement affichée
+    const cr = cellEl.getBoundingClientRect();
+    orig = { page: state.page, x: (cr.left - sr.left) / k, y: (cr.top - sr.top) / k, w: cr.width / k, h: cr.height / k };
+  }
+
+  sheetEl.querySelector('.selbox')?.remove();         // les poignées ne suivent pas le glissement
+  dragState = {
+    id, item, mode: handle ? 'resize' : 'move', corner: handle ? handle.dataset.corner : null,
+    startX: mmx, startY: mmy, orig, cur: { x: orig.x, y: orig.y, w: orig.w, h: orig.h },
+    wasPinned: !!item.pos, moved: false, cellEl, sheetEl,
+    // repère figé pour tout le glissement : l'aperçu peut changer de taille (barre d'outils)
+    srLeft: sr.left, srTop: sr.top, k,
+    angle: rotationFor(item, orig.w, orig.h),
+  };
+  cellEl.classList.add('dragging-cell');
+
+  e.preventDefault();
+  try { stage.setPointerCapture(e.pointerId); } catch (_) { /* pas grave */ }
+}
+
+function onStagePointerMove(e) {
+  const s = dragState;
+  if (!s || !lastLayout) return;
+  const L = lastLayout;
+  const k = s.k;
+  const dx = (e.clientX - s.srLeft) / k - s.startX;
+  const dy = (e.clientY - s.srTop) / k - s.startY;
+  if (Math.abs(dx) > 0.25 || Math.abs(dy) > 0.25) s.moved = true;
+
+  let g;
+  if (s.mode === 'move') {
+    let x = clamp(s.orig.x + dx, 0, L.pw - s.orig.w);
+    let y = clamp(s.orig.y + dy, 0, L.ph - s.orig.h);
+    x = Math.round(snapAxis(x, s.orig.w, L, s.id, s.orig.page, 'x') * 2) / 2;   // pas de 0,5 mm
+    y = Math.round(snapAxis(y, s.orig.h, L, s.id, s.orig.page, 'y') * 2) / 2;
+    g = { x: clamp(x, 0, L.pw - s.orig.w), y: clamp(y, 0, L.ph - s.orig.h), w: s.orig.w, h: s.orig.h };
+  } else {
+    g = resizeRect(s.orig, s.corner, dx, dy, e.shiftKey, L);
+  }
+  s.cur = g;
+  updateCellLive(s, g);
+  syncFreeToolsLive(g);
+}
+
+function onStagePointerUp(e) {
+  const s = dragState;
+  if (!s) return;
+  dragState = null;
+  try { U.stage.releasePointerCapture(e.pointerId); } catch (_) { /* pas grave */ }
+  s.cellEl.classList.remove('dragging-cell');
+
+  if (!s.moved) {                    // simple clic : sélection seulement
+    state.selected = s.id;
+    refreshSelection();
+    return;
+  }
+
+  const item = s.item;
+  let copiesChanged = false;
+  if (!item.pos && item.copies > 1) { item.copies = 1; copiesChanged = true; }
+  item.pos = { page: s.orig.page, x: round3(s.cur.x), y: round3(s.cur.y), w: round3(s.cur.w), h: round3(s.cur.h) };
+  state.selected = s.id;
+  if (!s.wasPinned || copiesChanged) renderItems();
+  render();
+  if (!s.wasPinned) toast('Image libre : glisse-la pour la déplacer, tire ses poignées pour la redimensionner (Maj = proportions).');
+}
+
 /* ────────────────────────── Liste des images ────────────────────────── */
 const ROT_CW = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>';
 const ROT_CCW = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></svg>';
+const PIN_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="5 9 2 12 5 15"/><polyline points="9 5 12 2 15 5"/><polyline points="15 19 12 22 9 19"/><polyline points="19 9 22 12 19 15"/><line x1="2" y1="12" x2="22" y2="12"/><line x1="12" y1="2" x2="12" y2="22"/></svg>';
 
 /* Rafraîchit une ligne (ajustement, rotation, vignette) sans reconstruire la liste. */
 function updateItemRow(li, it) {
@@ -353,6 +686,19 @@ function updateItemRow(li, it) {
   badge.classList.toggle('on', !!it.rot);
   badge.disabled = !it.rot;
   badge.title = it.rot ? 'Cliquer pour remettre la rotation à 0°' : 'Aucune rotation manuelle';
+  const pin = li.querySelector('.pin');
+  if (pin) {
+    const p = !!it.pos;
+    pin.setAttribute('aria-pressed', String(p));
+    pin.classList.toggle('on', p);
+    pin.title = p ? 'Placée librement — cliquer pour remettre dans la grille' : 'Placer librement sur la feuille';
+    pin.setAttribute('aria-label', (p ? 'Remettre dans la grille — ' : 'Placer librement — ') + it.name);
+  }
+  const copiesEl = li.querySelector('.copies');
+  if (copiesEl) {
+    copiesEl.disabled = !!it.pos;
+    copiesEl.title = it.pos ? 'Image libre : une seule copie' : 'Nombre de copies';
+  }
 }
 
 function renderItems() {
@@ -369,6 +715,7 @@ function renderItems() {
     li.className = 'item';
     li.draggable = true;
     li.dataset.id = String(it.id);
+    if (state.selected === it.id) li.classList.add('selected');
 
     const grip = document.createElement('span');
     grip.className = 'grip';
@@ -457,6 +804,13 @@ function renderItems() {
     };
     tools.appendChild(mkRot(ROT_CCW, -90, 'Pivoter 90° vers la gauche'));
     tools.appendChild(mkRot(ROT_CW, 90, 'Pivoter 90° vers la droite'));
+
+    const pinBtn = document.createElement('button');
+    pinBtn.type = 'button';
+    pinBtn.className = 'tool pin';
+    pinBtn.innerHTML = PIN_SVG;
+    pinBtn.addEventListener('click', () => togglePin(it));
+    tools.appendChild(pinBtn);
 
     const badge = document.createElement('button');
     badge.type = 'button';
@@ -553,6 +907,7 @@ async function addFiles(fileList) {
         copies: 1,
         fit: null,        // null = suit le réglage global
         rot: 0,           // rotation manuelle : 0 | 90 | 180 | 270
+        pos: null,        // null = dans la grille ; sinon { page, x, y, w, h } en mm
       });
     } catch (err) {
       URL.revokeObjectURL(url);
@@ -690,7 +1045,7 @@ function loadSettings() {
 /* ────────────────────────── Impression ────────────────────────── */
 function canPrint() {
   const L = computeLayout();
-  return !!(L.per && flat.length);
+  return !!((L.per > 0 && L.autoCount > 0) || L.pinnedCount > 0);
 }
 
 function openPrintModal() {
@@ -711,8 +1066,8 @@ function closePrintModal() {
 
 function doPrint() {
   if (!canPrint()) return;
+  flat = autoSlots();
   lastLayout = computeLayout();
-  flat = buildSlots();
   renderPrint(lastLayout);
   applyPageStyle(lastLayout);
   // setTimeout plutôt que requestAnimationFrame : rAF est gelé dans un onglet caché
@@ -730,6 +1085,7 @@ function bindUI() {
   U.fitHint = $('#fitHint');
   U.orientHint = $('#orientHint');
   U.itemsHint = $('#itemsHint');
+  U.stage = $('#stage');
 
   /* Dépôt / sélection de fichiers */
   const dz = $('#dropzone');
@@ -822,6 +1178,22 @@ function bindUI() {
   /* Pagination */
   $('#pgPrev').addEventListener('click', () => { state.page--; renderStats(lastLayout); renderPreview(lastLayout); });
   $('#pgNext').addEventListener('click', () => { state.page++; renderStats(lastLayout); renderPreview(lastLayout); });
+
+  /* Placement libre : glisser / redimensionner dans l'aperçu */
+  U.stage.addEventListener('pointerdown', onStagePointerDown);
+  U.stage.addEventListener('pointermove', onStagePointerMove);
+  U.stage.addEventListener('pointerup', onStagePointerUp);
+  U.stage.addEventListener('pointercancel', onStagePointerUp);
+
+  ['#ftX', '#ftY', '#ftW', '#ftH'].forEach((sel) => {
+    const el = $(sel);
+    el.addEventListener('change', applyFreeFields);
+    el.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); el.blur(); } });
+  });
+  $('#ftUnpin').addEventListener('click', () => {
+    const it = state.items.find((i) => i.id === state.selected);
+    if (it && it.pos) togglePin(it);
+  });
   window.addEventListener('keydown', (e) => {
     if (e.target.matches('input, select, textarea')) return;
     if (e.key === 'ArrowLeft' && state.page > 0) { state.page--; renderStats(lastLayout); renderPreview(lastLayout); }
@@ -864,7 +1236,7 @@ function bindUI() {
 
   /* Ctrl+P : s'assurer que les feuilles d'impression sont à jour */
   window.addEventListener('beforeprint', () => {
-    if (lastLayout && flat.length) { renderPrint(lastLayout); applyPageStyle(lastLayout); }
+    if (lastLayout && lastLayout.total) { renderPrint(lastLayout); applyPageStyle(lastLayout); }
   });
 }
 

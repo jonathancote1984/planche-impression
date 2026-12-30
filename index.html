@@ -52,6 +52,7 @@
       </div>
 
       <ul id="itemList" class="items" hidden></ul>
+      <p class="hint" id="itemsHint" hidden>Sur chaque ligne, <b>Remplir / Entier</b> et les deux boutons de rotation ne changent que cette image (le degré affiché remet à 0°). L'étape 2 sert de défaut.</p>
       <button id="btnClear" class="link" type="button" hidden>Tout retirer</button>
     </section>
 
@@ -80,7 +81,7 @@
 
       <div class="chips" id="presets" role="group" aria-label="Dimensions courantes"></div>
 
-      <div class="segmented" role="radiogroup" aria-label="Ajustement de l'image dans sa case">
+      <div class="segmented" id="fitSeg" role="radiogroup" aria-label="Ajustement par défaut des images">
         <button type="button" data-fit="cover" role="radio" aria-checked="true">Remplir la case</button>
         <button type="button" data-fit="contain" role="radio" aria-checked="false">Image entière</button>
       </div>
@@ -108,9 +109,18 @@
         </label>
       </div>
 
+      <div class="field-block">
+        <span class="field-label">Orientation de la feuille</span>
+        <div class="segmented three" id="orientSeg" role="radiogroup" aria-label="Orientation de la feuille">
+          <button type="button" data-orient="auto" role="radio" aria-checked="true">Auto</button>
+          <button type="button" data-orient="portrait" role="radio" aria-checked="false">Portrait</button>
+          <button type="button" data-orient="landscape" role="radio" aria-checked="false">Paysage</button>
+        </div>
+        <p class="hint" id="orientHint">Auto : garde l'orientation qui rentre le plus d'images.</p>
+      </div>
+
       <div class="checks">
-        <label class="check"><input type="checkbox" id="cOrient" checked /><span>Optimiser l'orientation de la feuille<em>Choisit portrait ou paysage selon ce qui rentre le plus d'images.</em></span></label>
-        <label class="check"><input type="checkbox" id="cRotate" checked /><span>Pivoter les images pour mieux remplir<em>Mode « Image entière » seulement.</em></span></label>
+        <label class="check"><input type="checkbox" id="cRotate" checked /><span>Pivoter automatiquement pour mieux remplir<em>Ajoute un quart de tour aux images en mode « Image entière » ; la rotation manuelle de chaque image s'ajoute par-dessus.</em></span></label>
         <label class="check"><input type="checkbox" id="cCut" checked /><span>Traits de coupe<em>Un filet fin autour de chaque case.</em></span></label>
         <label class="check"><input type="checkbox" id="cRuler" checked /><span>Règle de calibrage<em>100 mm (ou 4 po) imprimés pour vérifier l'échelle.</em></span></label>
       </div>
@@ -182,8 +192,8 @@
   <div class="modal" role="dialog" aria-modal="true" aria-labelledby="helpTitle">
     <h3 id="helpTitle">Comment ça marche</h3>
     <ol class="modal-steps">
-      <li><b>Ajoutez vos images</b><span>Glissez-déposez, collez (Ctrl+V) ou cliquez pour parcourir. L'ordre de la liste est l'ordre d'impression : glissez les lignes pour réordonner, indiquez le nombre de copies (×) au besoin.</span></li>
-      <li><b>Dimension exacte</b><span>Entrez la largeur et la hauteur en mm, cm ou pouces. « Remplir la case » rogne le surplus pour que l'image occupe exactement la case ; « Image entière » laisse l'image complète dans la case (marges blanches possibles).</span></li>
+      <li><b>Ajoutez vos images</b><span>Glissez-déposez, collez (Ctrl+V) ou cliquez pour parcourir. L'ordre de la liste est l'ordre d'impression : glissez les lignes pour réordonner, indiquez le nombre de copies (×) au besoin. Sur chaque ligne, <b>Remplir / Entier</b> choisit l'ajustement de cette image et <b>↺ ↻</b> la fait pivoter de 90° (le degré affiché remet à 0°).</span></li>
+      <li><b>Dimension exacte</b><span>Entrez la largeur et la hauteur en mm, cm ou pouces. « Remplir la case » rogne le surplus pour que l'image occupe exactement la case ; « Image entière » laisse l'image complète dans la case (marges blanches possibles). Ce choix est le défaut : chaque image peut le remplacer dans la liste. L'orientation de la feuille peut être forcée à Portrait ou Paysage, ou laissée en Auto.</span></li>
       <li><b>Imprimez</b><span>L'application remplit chaque feuille automatiquement (grille centrée, portrait ou paysage selon ce qui rentre le plus). Dans la fenêtre d'impression : échelle 100 %, marges Aucune, en-têtes décochés.</span></li>
     </ol>
     <p class="modal-note">Vérification : la règle imprimée en bas de page doit mesurer <b>100 mm</b> (ou <b>4 po</b> en mode impérial). Si ce n'est pas le cas, l'échelle d'impression n'est pas à 100 %.</p>

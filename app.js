@@ -31,9 +31,9 @@ const DEFAULTS = {
   cellW: 50.8,
   cellH: 76.2,
   fit: 'cover',
+  orient: 'auto',        // auto | portrait | landscape
   margin: 8,
   gap: 2,
-  autoOrient: true,
   autoRotate: true,
   cutLines: true,
   ruler: true,
@@ -95,7 +95,9 @@ function computeLayout() {
   };
 
   let best = tryOri(base.w, base.h, false);
-  if (state.autoOrient) {
+  if (state.orient === 'landscape') {
+    best = tryOri(base.h, base.w, true);
+  } else if (state.orient === 'auto') {
     const alt = tryOri(base.h, base.w, true);
     if (alt.per > best.per) best = alt;
   }
@@ -125,13 +127,21 @@ function buildSlots() {
   return out;
 }
 
-/* Faut-il pivoter cette image de 90° pour mieux occuper la case ? (mode « image entière ») */
-function needRotate(item, L) {
-  if (state.fit !== 'contain' || !state.autoRotate) return false;
-  if (!item.w || !item.h) return false;
-  const s0 = Math.min(L.cw / item.w, L.ch / item.h);
-  const s1 = Math.min(L.cw / item.h, L.ch / item.w);
-  return s1 > s0 * 1.02;
+/* Ajustement effectif d'une image : son choix propre, sinon le réglage global. */
+function fitFor(item) {
+  return item.fit || state.fit;
+}
+
+/* Rotation totale en degrés : quart de tour automatique (mode « image entière »)
+   + rotation manuelle propre à l'image (item.rot = 0 | 90 | 180 | 270). */
+function rotationFor(item, L) {
+  let auto = 0;
+  if (state.autoRotate && fitFor(item) === 'contain' && item.w && item.h) {
+    const s0 = Math.min(L.cw / item.w, L.ch / item.h);
+    const s1 = Math.min(L.cw / item.h, L.ch / item.w);
+    if (s1 > s0 * 1.02) auto = 90;
+  }
+  return (auto + (item.rot || 0)) % 360;
 }
 
 function buildRuler(L) {
@@ -199,13 +209,16 @@ function buildSheet(L, pageIdx) {
     img.alt = item.name;
     img.draggable = false;
     img.decoding = 'sync';
-    img.className = state.fit === 'cover' ? 'fit-cover' : 'fit-contain';
+    img.className = fitFor(item) === 'cover' ? 'fit-cover' : 'fit-contain';
 
-    if (needRotate(item, L)) {
+    const angle = rotationFor(item, L);
+    if (angle) {
+      const swap = angle % 180 !== 0;   // 90° / 270° : le cadre tourne, largeur et hauteur s'échangent
       const box = document.createElement('div');
       box.className = 'rot';
-      box.style.width = L.ch + 'mm';
-      box.style.height = L.cw + 'mm';
+      box.style.width = (swap ? L.ch : L.cw) + 'mm';
+      box.style.height = (swap ? L.cw : L.ch) + 'mm';
+      box.style.transform = `translate(-50%,-50%) rotate(${angle}deg)`;
       box.appendChild(img);
       cell.appendChild(box);
     } else {
@@ -323,12 +336,32 @@ function fitScale(L) {
 }
 
 /* ────────────────────────── Liste des images ────────────────────────── */
+const ROT_CW = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>';
+const ROT_CCW = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></svg>';
+
+/* Rafraîchit une ligne (ajustement, rotation, vignette) sans reconstruire la liste. */
+function updateItemRow(li, it) {
+  const fit = fitFor(it);
+  const seg = li.querySelector('.miniseg');
+  seg.querySelectorAll('button').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.fit === fit)));
+  seg.classList.toggle('override', !!it.fit);
+  seg.title = it.fit ? 'Ajustement propre à cette image' : 'Suit le réglage global';
+  const thumb = li.querySelector('.thumb');
+  if (thumb) thumb.style.transform = `rotate(${it.rot || 0}deg)`;
+  const badge = li.querySelector('.rotpos');
+  badge.textContent = `${it.rot || 0}°`;
+  badge.classList.toggle('on', !!it.rot);
+  badge.disabled = !it.rot;
+  badge.title = it.rot ? 'Cliquer pour remettre la rotation à 0°' : 'Aucune rotation manuelle';
+}
+
 function renderItems() {
   const list = U.itemList;
   list.innerHTML = '';
   const n = state.items.length;
   list.hidden = n === 0;
   U.btnClear.hidden = n === 0;
+  if (U.itemsHint) U.itemsHint.hidden = n === 0;
   U.imgCount.textContent = String(n);
 
   for (const it of state.items) {
@@ -342,10 +375,13 @@ function renderItems() {
     grip.textContent = '⋮⋮';
     grip.setAttribute('aria-hidden', 'true');
 
+    const thumbWrap = document.createElement('div');
+    thumbWrap.className = 'thumb-wrap';
     const thumb = document.createElement('img');
     thumb.className = 'thumb';
     thumb.src = it.url;
     thumb.alt = '';
+    thumbWrap.appendChild(thumb);
 
     const meta = document.createElement('div');
     meta.className = 'meta';
@@ -382,6 +418,59 @@ function renderItems() {
     rm.setAttribute('aria-label', `Retirer ${it.name}`);
     rm.addEventListener('click', () => removeItem(it.id));
 
+    /* Outils propres à cette image : ajustement + rotation */
+    const tools = document.createElement('div');
+    tools.className = 'tools';
+
+    const seg = document.createElement('div');
+    seg.className = 'miniseg';
+    seg.setAttribute('role', 'group');
+    seg.setAttribute('aria-label', `Ajustement de ${it.name}`);
+    [['cover', 'Remplir'], ['contain', 'Entier']].forEach(([mode, label]) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.dataset.fit = mode;
+      b.textContent = label;
+      b.title = mode === 'cover' ? 'Remplir la case (rogner le surplus)' : 'Image entière (sans rogner)';
+      b.addEventListener('click', () => {
+        it.fit = mode;
+        updateItemRow(li, it);
+        render();
+      });
+      seg.appendChild(b);
+    });
+    tools.appendChild(seg);
+
+    const mkRot = (svg, delta, label) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'tool';
+      b.innerHTML = svg;
+      b.title = label;
+      b.setAttribute('aria-label', `${label} — ${it.name}`);
+      b.addEventListener('click', () => {
+        it.rot = (((it.rot || 0) + delta) % 360 + 360) % 360;
+        updateItemRow(li, it);
+        render();
+      });
+      return b;
+    };
+    tools.appendChild(mkRot(ROT_CCW, -90, 'Pivoter 90° vers la gauche'));
+    tools.appendChild(mkRot(ROT_CW, 90, 'Pivoter 90° vers la droite'));
+
+    const badge = document.createElement('button');
+    badge.type = 'button';
+    badge.className = 'rotpos';
+    badge.addEventListener('click', () => { it.rot = 0; updateItemRow(li, it); render(); });
+    tools.appendChild(badge);
+
+    /* Évite qu'un clic sur un outil démarre le glisser-déposer de la ligne */
+    tools.addEventListener('pointerdown', () => { li.draggable = false; });
+    const restoreDrag = () => { li.draggable = true; };
+    tools.addEventListener('pointerup', restoreDrag);
+    tools.addEventListener('pointercancel', restoreDrag);
+    tools.addEventListener('pointerleave', restoreDrag);
+
     li.addEventListener('dragstart', (e) => {
       dragId = it.id;
       e.dataTransfer.effectAllowed = 'move';
@@ -395,7 +484,8 @@ function renderItems() {
       commitOrderFromDOM();
     });
 
-    li.append(grip, thumb, meta, copies, rm);
+    li.append(grip, thumbWrap, meta, copies, rm, tools);
+    updateItemRow(li, it);
     list.appendChild(li);
   }
 }
@@ -461,6 +551,8 @@ async function addFiles(fileList) {
         w: meta.w,
         h: meta.h,
         copies: 1,
+        fit: null,        // null = suit le réglage global
+        rot: 0,           // rotation manuelle : 0 | 90 | 180 | 270
       });
     } catch (err) {
       URL.revokeObjectURL(url);
@@ -499,16 +591,22 @@ function syncFields() {
   U.fUnit.value = state.unit;
   U.fFormat.value = state.pageFormat;
   document.querySelectorAll('.u-label').forEach((el) => { el.textContent = UNIT_SUFFIX[state.unit]; });
-  U.cOrient.checked = state.autoOrient;
   U.cRotate.checked = state.autoRotate;
   U.cCut.checked = state.cutLines;
   U.cRuler.checked = state.ruler;
-  document.querySelectorAll('.segmented button').forEach((b) => {
+  document.querySelectorAll('#fitSeg button').forEach((b) => {
     b.setAttribute('aria-checked', String(b.dataset.fit === state.fit));
   });
-  U.fitHint.textContent = state.fit === 'cover'
-    ? 'L\'image remplit la case exacte ; le surplus est rogné.'
-    : 'L\'image est réduite pour tenir entière dans la case ; des bandes blanches peuvent rester.';
+  document.querySelectorAll('#orientSeg button').forEach((b) => {
+    b.setAttribute('aria-checked', String(b.dataset.orient === state.orient));
+  });
+  U.fitHint.textContent = (state.fit === 'cover'
+    ? 'Défaut : l\'image remplit la case exacte, le surplus est rogné.'
+    : 'Défaut : l\'image est réduite pour tenir entière dans la case (bandes blanches possibles).')
+    + ' Chaque image peut être changée séparément dans la liste.';
+  U.orientHint.textContent = state.orient === 'auto'
+    ? 'Auto : garde l\'orientation qui rentre le plus d\'images.'
+    : (state.orient === 'portrait' ? 'Feuille toujours en portrait.' : 'Feuille toujours en paysage.');
   markPreset();
 }
 
@@ -578,6 +676,10 @@ function loadSettings() {
     if (!FORMATS[state.pageFormat]) state.pageFormat = 'letter';
     if (!UNIT_MM[state.unit]) state.unit = 'mm';
     if (!['cover', 'contain'].includes(state.fit)) state.fit = 'cover';
+    if (!['auto', 'portrait', 'landscape'].includes(state.orient)) {
+      state.orient = data.autoOrient === false ? 'portrait' : 'auto';   // anciens réglages (autoOrient booléen)
+    }
+    delete state.autoOrient;
     state.cellW = clamp(Number(state.cellW) || DEFAULTS.cellW, MIN_MM, 2000);
     state.cellH = clamp(Number(state.cellH) || DEFAULTS.cellH, MIN_MM, 2000);
     state.margin = clamp(Number(state.margin) || 0, 0, 80);
@@ -624,8 +726,10 @@ function bindUI() {
   U.imgCount = $('#imgCount');
   U.fW = $('#fW'); U.fH = $('#fH'); U.fUnit = $('#fUnit');
   U.fFormat = $('#fFormat'); U.fMargin = $('#fMargin'); U.fGap = $('#fGap');
-  U.cOrient = $('#cOrient'); U.cRotate = $('#cRotate'); U.cCut = $('#cCut'); U.cRuler = $('#cRuler');
+  U.cRotate = $('#cRotate'); U.cCut = $('#cCut'); U.cRuler = $('#cRuler');
   U.fitHint = $('#fitHint');
+  U.orientHint = $('#orientHint');
+  U.itemsHint = $('#itemsHint');
 
   /* Dépôt / sélection de fichiers */
   const dz = $('#dropzone');
@@ -689,17 +793,28 @@ function bindUI() {
     render();
   });
 
-  /* Ajustement */
-  document.querySelectorAll('.segmented button').forEach((b) => {
+  /* Ajustement par défaut : s'applique à toutes les images (efface les exceptions) */
+  document.querySelectorAll('#fitSeg button').forEach((b) => {
     b.addEventListener('click', () => {
       state.fit = b.dataset.fit;
+      let cleared = 0;
+      for (const it of state.items) if (it.fit) { it.fit = null; cleared++; }
+      syncFields();
+      if (cleared) renderItems();
+      render();
+    });
+  });
+
+  /* Orientation de la feuille : auto | portrait | paysage */
+  document.querySelectorAll('#orientSeg button').forEach((b) => {
+    b.addEventListener('click', () => {
+      state.orient = b.dataset.orient;
       syncFields();
       render();
     });
   });
 
   /* Cases à cocher */
-  U.cOrient.addEventListener('change', () => { state.autoOrient = U.cOrient.checked; render(); });
   U.cRotate.addEventListener('change', () => { state.autoRotate = U.cRotate.checked; render(); });
   U.cCut.addEventListener('change', () => { state.cutLines = U.cCut.checked; render(); });
   U.cRuler.addEventListener('change', () => { state.ruler = U.cRuler.checked; render(); });
@@ -736,6 +851,7 @@ function bindUI() {
     state = { ...DEFAULTS, ...keep };
     buildPresets();
     syncFields();
+    renderItems();
     render();
     toast('Réglages réinitialisés.');
   });

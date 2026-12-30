@@ -23,14 +23,17 @@ remplir automatiquement la feuille avant d'imprimer.
 1. **Images** — glisser-déposer, coller (`Ctrl+V`) ou cliquer pour choisir plusieurs
    fichiers. L'ordre de la liste est l'ordre d'impression : glisser les lignes pour
    réordonner, indiquer le nombre de copies (`×N`) pour répéter une image.
+   **Chaque ligne a ses propres réglages** : *Remplir / Entier* (l'ajustement de cette
+   image, qui remplace le défaut) et deux boutons ↺ ↻ pour la **pivoter de 90°**
+   (0 → 90 → 180 → 270) ; le degré affiché (ex. `90°`) remet la rotation à 0°.
 2. **Dimension** — largeur × hauteur en **mm**, **cm** ou **po** (les préréglages
    2 × 3, 3 × 4, 4 × 6, 5 × 7, 2 × 2 et 3,5 × 2 po sont convertis dans l'unité choisie).
-   - *Remplir la case* : l'image occupe exactement la case, le surplus est rogné.
-   - *Image entière* : l'image est réduite pour tenir dans la case (bandes blanches
-     possibles), et pivotée automatiquement de 90° si cela remplit mieux.
-3. **Feuille & mise en page** — papier Letter (8,5 × 11 po) ou A4, marge, espacement,
-   traits de coupe, règle de calibrage. L'app calcule la grille (colonnes × rangées),
-   choisit le portrait ou le paysage qui rentre le plus d'images, centre la grille et
+   - *Remplir la case* (défaut) : l'image occupe exactement la case, le surplus est rogné.
+   - *Image entière* (défaut) : l'image est réduite pour tenir dans la case (bandes blanches
+     possibles). Changer ce défaut s'applique à toutes les images et efface les exceptions.
+3. **Feuille & mise en page** — papier Letter (8,5 × 11 po) ou A4, **orientation Auto /
+   Portrait / Paysage**, marge, espacement, rotation automatique, traits de coupe, règle
+   de calibrage. L'app calcule la grille (colonnes × rangées), centre la grille et
    répartit le reste sur les feuilles suivantes. Cliquer **Imprimer**.
 
 ## Impression à la bonne échelle
@@ -58,8 +61,9 @@ pas la bonne longueur, l'échelle d'impression n'était pas à 100 %.
 - Les portraits/paysages sont comparés (`floor((utile + espacement) / (case + espacement))`)
   et la grille la plus dense gagne ; la grille est centrée sur la page.
 - Les images sont positionnées en absolu dans une case `overflow: hidden`
-  (`object-fit: cover` ou `contain`) ; la rotation 90° utilise un conteneur aux dimensions
-  inversées tourné autour de son centre.
+  (`object-fit: cover` ou `contain`) ; la rotation totale = quart de tour automatique
+  (mode « image entière ») + rotation manuelle de l'image, appliquée par un conteneur
+  centré dont largeur/hauteur s'échangent à 90° / 270°.
 - Aucune image n'est ré-encodée : les `blob:` URLs sont utilisées directement, donc la
   qualité d'origine est conservée.
 - La PWA (`manifest.webmanifest`, `sw.js`) met en cache la coquille en « réseau d'abord » :
@@ -79,6 +83,14 @@ pas la bonne longueur, l'échelle d'impression n'était pas à 100 %.
   - Écart maximal observé sur une dimension : **0,1 mm** (arrondi au pixel de Chrome).
 - Règle de calibrage lue dans le PDF : **99,987 mm** (cible 100 mm) et **101,586 mm**
   (cible 101,6 mm).
+- Réglages par image (PDF 3 × 4 po analysé avec PyMuPDF, page 612 × 792 pt) :
+  - image *Remplir* pivotée manuellement 90° → matrice PDF à **90°**, bbox 76,2 × 101,6 mm ;
+  - image *Entier* paysage (rotation auto) → **90°**, bbox 67,7 × 101,6 mm centrée ;
+  - carré *Entier* → **0°**, bbox 76,2 × 76,2 mm centrée ;
+  - retrait d'un ajustement par image → retour au défaut global ; changement du défaut
+    global → toutes les exceptions effacées.
+- Orientation forcée : Paysage → `@page 279.4mm 215.9mm` (5 × 2 = 10/feuille) ; Portrait →
+  `@page 215.9mm 279.4mm` (3 × 3 = 9/feuille).
 - Parcours navigateur : ajout de 12 images, préréglages, changement d'unité (conversion
   sans perte de taille physique), copies, navigation de pages, tri par glisser-déposer,
   retrait, tout retirer, réinitialisation, alerte « ne rentre pas », garde-fou 400 images

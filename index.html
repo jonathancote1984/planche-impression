@@ -123,6 +123,13 @@
         <label class="check"><input type="checkbox" id="cRotate" checked /><span>Pivoter automatiquement pour mieux remplir<em>Ajoute un quart de tour aux images en mode « Image entière » ; la rotation manuelle de chaque image s'ajoute par-dessus.</em></span></label>
         <label class="check"><input type="checkbox" id="cCut" checked /><span>Traits de coupe<em>Un filet fin autour de chaque case.</em></span></label>
         <label class="check"><input type="checkbox" id="cRuler" checked /><span>Règle de calibrage<em>100 mm (ou 4 po) imprimés pour vérifier l'échelle.</em></span></label>
+        <label class="check"><input type="checkbox" id="cConfirm" checked /><span>Demander confirmation avant de retirer une image<em>Une boîte « Retirer cette image ? » (Annuler / Retirer) — Ctrl+Z annule de toute façon.</em></span></label>
+      </div>
+
+      <div class="field-block">
+        <span class="field-label">Disposition automatique</span>
+        <button id="btnOrganize" class="ghost wide" type="button">Réorganiser les images</button>
+        <p class="hint" id="organizeHint">Range toutes les images — cases de la grille comme images libres, même de tailles différentes — en mosaïque compacte et centrée, pour utiliser le moins de feuilles possible. Ctrl+Z annule.</p>
       </div>
     </section>
 
@@ -200,6 +207,20 @@
   </div>
 </div>
 
+<!-- Confirmation avant de retirer une image -->
+<div id="confirm" class="modal-backdrop" hidden>
+  <div class="modal small" role="alertdialog" aria-modal="true" aria-labelledby="confirmTitle" aria-describedby="confirmText">
+    <h3 id="confirmTitle">Retirer cette image ?</h3>
+    <p class="modal-sub" id="confirmText"></p>
+    <div class="modal-actions">
+      <label class="check small"><input type="checkbox" id="confirmNever" /><span>Ne plus demander</span></label>
+      <div class="spacer"></div>
+      <button id="confirmCancel" class="ghost" type="button">Annuler</button>
+      <button id="confirmOk" class="danger" type="button">Retirer</button>
+    </div>
+  </div>
+</div>
+
 <!-- Modale d'aide -->
 <div id="help" class="modal-backdrop" hidden>
   <div class="modal" role="dialog" aria-modal="true" aria-labelledby="helpTitle">
@@ -208,7 +229,8 @@
       <li><b>Ajoutez vos images</b><span>Glissez-déposez, collez (Ctrl+V) ou cliquez pour parcourir. L'ordre de la liste est l'ordre d'impression : glissez les lignes pour réordonner, indiquez le nombre de copies (×) au besoin. Sur chaque ligne, <b>Remplir / Entier</b> choisit l'ajustement de cette image et <b>↺ ↻</b> la fait pivoter de 90° (le degré affiché remet à 0°).</span></li>
       <li><b>Dimension exacte</b><span>Entrez la largeur et la hauteur en mm, cm ou pouces. « Remplir la case » rogne le surplus pour que l'image occupe exactement la case ; « Image entière » laisse l'image complète dans la case (marges blanches possibles). Ce choix est le défaut : chaque image peut le remplacer dans la liste. L'orientation de la feuille peut être forcée à Portrait ou Paysage, ou laissée en Auto.</span></li>
       <li><b>Placez et redimensionnez</b><span>Dans l'aperçu, clique une image : elle s'entoure de poignées. Glisse-la pour la déplacer — elle devient « libre » et les autres se replacent en grille dans l'ordre de la liste ; tire une poignée pour changer sa largeur ou sa hauteur (Maj = garder les proportions). La barre au-dessus de l'aperçu affiche et permet de taper les valeurs exactes X, Y, L, H. « Retour à la grille » la remet dans le flux automatique.</span></li>
-      <li><b>Raccourcis</b><span>Image sélectionnée dans l'aperçu : <b>Suppr</b> (ou Retour arrière) la retire, <b>Ctrl+C</b> la copie, <b>Ctrl+X</b> la coupe, <b>Ctrl+V</b> colle une copie (décalée de 5 mm, en cascade), <b>Ctrl+D</b> duplique sa ligne, <b>Ctrl+Z</b> annule la dernière suppression, collage, duplication ou pose, <b>flèches</b> la déplacent de 0,5 mm (<b>Maj</b> = 5 mm), <b>Échap</b> désélectionne. Rien de sélectionné : les flèches ← → changent de feuille.</span></li>
+      <li><b>Raccourcis</b><span>Image sélectionnée dans l'aperçu : <b>Suppr</b> (ou Retour arrière) demande confirmation puis la retire (« Ne plus demander » dans la boîte), <b>Ctrl+C</b> la copie, <b>Ctrl+X</b> la coupe, <b>Ctrl+V</b> colle une copie (décalée de 5 mm, en cascade), <b>Ctrl+D</b> duplique sa ligne, <b>Ctrl+Z</b> annule la dernière suppression, collage, duplication, réorganisation ou pose, <b>flèches</b> la déplacent de 0,5 mm (<b>Maj</b> = 5 mm), <b>Échap</b> désélectionne. Rien de sélectionné : les flèches ← → changent de feuille.</span></li>
+      <li><b>Réorganisez si besoin</b><span>« Réorganiser les images » range tout en mosaïque compacte : chaque image libre garde sa taille, chaque case de la grille prend la dimension choisie (les copies ×N deviennent des lignes séparées), les plus grandes sont placées d'abord et le reste s'imbrique autour — le moins de feuilles possible, bloc centré sur chaque feuille. En mode Auto, l'orientation qui donne le meilleur rangement est retenue. Ctrl+Z annule.</span></li>
       <li><b>Imprimez</b><span>L'application remplit chaque feuille automatiquement (grille centrée, portrait ou paysage selon ce qui rentre le plus). Dans la fenêtre d'impression : échelle 100 %, marges Aucune, en-têtes décochés.</span></li>
     </ol>
     <p class="modal-note">Vérification : la règle imprimée en bas de page doit mesurer <b>100 mm</b> (ou <b>4 po</b> en mode impérial). Si ce n'est pas le cas, l'échelle d'impression n'est pas à 100 %.</p>

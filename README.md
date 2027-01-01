@@ -43,13 +43,26 @@ remplir automatiquement la feuille avant d'imprimer.
    en mm/cm/po et permet de les taper pour une valeur exacte ; **Retour à la grille**
    la remet dans le flux. Une image libre ne consomme pas de case et garde une seule
    copie ; elle est bornée à l'intérieur de la feuille.
-5. **Raccourcis** — image sélectionnée : `Suppr` / `Retour arrière` la retire, `Ctrl+C`
+5. **Raccourcis** — image sélectionnée : `Suppr` / `Retour arrière` demande confirmation
+   puis la retire, `Ctrl+C`
    la copie, `Ctrl+X` la coupe, `Ctrl+V` colle une copie (décalée de 5 mm à chaque
    collage), `Ctrl+D` duplique la ligne, `Ctrl+Z` annule (suppression, collage,
-   duplication, pose/redimensionnement, valeur tapée, ajout de fichiers, vidage),
-   `flèches` déplacent de 0,5 mm (`Maj` = 5 mm), `Échap` désélectionne. Sans sélection,
-   `←` `→` changent de feuille. `Ctrl+V` colle aussi une image copiée dans un autre
-   logiciel (fichier du presse-papiers, prioritaire sur la copie interne).
+   duplication, réorganisation, pose/redimensionnement, valeur tapée, ajout de fichiers,
+   vidage), `flèches` déplacent de 0,5 mm (`Maj` = 5 mm), `Échap` désélectionne. Sans
+   sélection, `←` `→` changent de feuille. `Ctrl+V` colle aussi une image copiée dans un
+   autre logiciel (fichier du presse-papiers, prioritaire sur la copie interne).
+6. **Confirmation avant de retirer** — le `×` d'une ligne, `Suppr` et « Tout retirer »
+   ouvrent une boîte stylée « Retirer cette image ? » (Annuler / Retirer, `Entrée` =
+   retirer, `Échap` = annuler) avec « Ne plus demander » ; la case
+   « Demander confirmation avant de retirer une image » (étape 3) réactive la demande.
+   `Ctrl+Z` reste disponible après coup.
+7. **Réorganiser les images** (étape 3) — range **toutes** les images en mosaïque
+   compacte : une image libre garde sa largeur × hauteur, une image de la grille prend la
+   dimension de case (les copies ×N deviennent des lignes séparées), les plus grandes
+   passent d'abord, les autres s'imbriquent autour (rotation 90° permise), pages
+   remplies une à une, bloc centré sur chaque feuille. En mode *Auto*, l'orientation
+   (portrait / paysage) qui donne le meilleur rangement est retenue ; une image plus
+   grande que la zone imprimable est laissée telle quelle (message).
 
 ## Impression à la bonne échelle
 
@@ -79,6 +92,16 @@ pas la bonne longueur, l'échelle d'impression n'était pas à 100 %.
   (`object-fit: cover` ou `contain`) ; la rotation totale = quart de tour automatique
   (mode « image entière ») + rotation manuelle de l'image, appliquée par un conteneur
   centré dont largeur/hauteur s'échangent à 90° / 270°.
+- **Déplacement au clavier** : `nudgeSelected` = `pos ± 0,5 mm` (ou 5 mm avec `Maj`),
+  borné à la page ; une seule étape d'annulation par rafale (1,2 s).
+- **Réorganisation** : `maxRectsPack` (MaxRects « Best Short Side Fit ») avec gouttière
+  gérée en majorant chaque rectangle de `gap` et le conteneur de `gap` ; `packAll`
+  remplit les pages une à une ; `reorganize` essaie 5 ordres de tri × 2 orientations et
+  garde le meilleur `(left, pages, ragged)` où `ragged` = somme des (aire du bloc − aire
+  utile) par page, puis centre chaque page. Les copies ×N sont clonées en lignes
+  séparées parce que `item.pos` porte une position par image.
+- **Confirmation** : `askConfirm` / `closeConfirm` avec `confirmAction` (callback), une
+  seule boîte à la fois ; `state.confirmDelete` est persisté avec les réglages.
 - **Deux régimes de placement** : les images sans `item.pos` remplissent la grille
   (colonnes × rangées, centrée) ; les images avec `item.pos = { page, x, y, w, h }`
   (mm) sont posées en absolu, hors grille, et gardent leur propre taille. Le glisser
@@ -134,6 +157,21 @@ pas la bonne longueur, l'échelle d'impression n'était pas à 100 %.
   remet l'image dans la grille (`pos = null`), `Ctrl+Z` suivant annule l'ajout des
   fichiers ; frappe dans un champ (`#fW` focalisé) : `Suppr` n'efface pas d'image ;
   collage d'un fichier image du presse-papiers → fichier ajouté et copie interne ignorée.
+- Confirmation de retrait : `×` d'une ligne → boîte ouverte (titre « Retirer cette image ? »,
+  texte nommant l'image, focus sur Annuler, 3 images toujours là) ; Annuler → fermée,
+  intacte ; `Échap` → fermée ; Retirer → 2 images + message ; `Ctrl+Z` → 3 ; `Suppr` →
+  boîte ; `Entrée` → retirée et sélection vidée ; « Ne plus demander » → `confirmDelete`
+  faux, la case de l'étape 3 se décoche, le `×` suivant retire sans boîte ; en recochant
+  la case, la boîte revient ; valeur persistée dans `localStorage`.
+- Réorganisation (8 images : 2 libres 80×60 et 40×40, une ×2, 5 cases 50,8×76,2) → 9 images
+  sur 1 feuille portrait, 9 libres, tailles conservées (`76.2×50.8` ×5, `80×60`, `40×40`,
+  `50.8×76.2` ×2), aucun chevauchement, gouttière ≥ 2 mm, rien hors marges, le tout en
+  portrait, `Ctrl+Z` → 0 libre et la grille d'origine. 12 images 2×3 po (grille 3×3 → 2
+  feuilles) → 11 sur la feuille 1 (bloc 181,8 × 262 mm centré à x = 17,1) + 1 sur la
+  feuille 2, orientation portrait, 44 % de la surface ; PDF relu : page 1 = 11 images
+  76,2×50,8 / 50,8×76,2 exactes, page 2 = 1 image, Letter portrait 215,9 × 279,4 mm.
+  Une image 200×250 (plus grande que la zone utile 199,9 × 263,4) est laissée telle quelle
+  et signalée ; les 11 autres tiennent sur 1 feuille (81 %).
 - Parcours navigateur : ajout de 12 images, préréglages, changement d'unité (conversion
   sans perte de taille physique), copies, navigation de pages, tri par glisser-déposer,
   retrait, tout retirer, réinitialisation, alerte « ne rentre pas », garde-fou 400 images

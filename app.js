@@ -38,6 +38,7 @@ const DEFAULTS = {
   cutLines: true,
   ruler: true,
   hideModal: false,
+  confirmDelete: true,   // demander confirmation avant de retirer une image
 };
 
 /* ────────────────────────── État ────────────────────────── */
@@ -788,6 +789,211 @@ function nudgeSelected(dx, dy) {
   return true;
 }
 
+/* ────────────────────────── Confirmation avant de retirer ────────────────────────── */
+/* Modale stylée (pas de boîte système) ; « Ne plus demander » est mémorisé dans les réglages. */
+
+let confirmAction = null;
+
+function askConfirm({ title, text, ok, onOk }) {
+  confirmAction = onOk;
+  $('#confirmTitle').textContent = title;
+  $('#confirmText').textContent = text;
+  $('#confirmOk').textContent = ok;
+  $('#confirmNever').checked = !state.confirmDelete;
+  $('#confirm').hidden = false;
+  $('#confirmCancel').focus();
+}
+
+function closeConfirm(run) {
+  const cb = confirmAction;
+  confirmAction = null;
+  $('#confirm').hidden = true;
+  if (run && cb) cb();
+}
+
+function requestRemove(id) {
+  const it = state.items.find((i) => i.id === id);
+  if (!it) return;
+  if (!state.confirmDelete) { removeItem(id); return; }
+  askConfirm({
+    title: 'Retirer cette image ?',
+    text: `« ${it.name} » sera retirée de la planche. Ctrl+Z permet de la remettre.`,
+    ok: 'Retirer',
+    onOk: () => removeItem(id),
+  });
+}
+
+function requestClear() {
+  const n = state.items.length;
+  if (!n) return;
+  if (!state.confirmDelete) { clearItems(); return; }
+  askConfirm({
+    title: 'Tout retirer ?',
+    text: `${n} image${n > 1 ? 's' : ''} ser${n > 1 ? 'ont' : 'a'} retirée${n > 1 ? 's' : ''} de la planche. Ctrl+Z permet de ${n > 1 ? 'les' : 'la'} remettre.`,
+    ok: 'Tout retirer',
+    onOk: () => clearItems(),
+  });
+}
+
+/* ────────────────────────── Réorganisation automatique ────────────────────────── */
+/* Range toutes les images — cases de la grille comme images libres, de tailles
+   différentes — en mosaïque compacte : MaxRects « Best Short Side Fit » avec rotation
+   permise, feuilles remplies une à une, plusieurs ordres essayés (aire, grand côté,
+   hauteur, largeur, demi-périmètre) et les deux orientations comparées en mode Auto.
+   Le bloc posé sur chaque feuille est centré. Les copies ×N deviennent des lignes
+   séparées (une position par copie). */
+
+function maxRectsPack(units, W, H, gap) {
+  const g = gap;
+  const free = [{ x: 0, y: 0, w: W + g, h: H + g }];   // conteneur majoré d'une gouttière
+  const out = [];
+  const rest = [];
+  for (const u of units) {
+    const uw = u.w + g, uh = u.h + g;
+    let best = null;
+    for (const f of free) {
+      for (const rot of (u.square ? [false] : [false, true])) {
+        const w = rot ? uh : uw, h = rot ? uw : uh;
+        if (w > f.w + 1e-6 || h > f.h + 1e-6) continue;
+        const lw = f.w - w, lh = f.h - h;
+        const s1 = Math.min(lw, lh), s2 = Math.max(lw, lh);
+        if (!best || s1 < best.s1 - 1e-9 || (Math.abs(s1 - best.s1) < 1e-9 && s2 < best.s2 - 1e-9)) best = { x: f.x, y: f.y, w, h, rot, s1, s2 };
+      }
+    }
+    if (!best) { rest.push(u); continue; }
+    const R = best;
+    for (let i = free.length - 1; i >= 0; i--) {
+      const f = free[i];
+      if (R.x >= f.x + f.w - 1e-9 || R.x + R.w <= f.x + 1e-9 || R.y >= f.y + f.h - 1e-9 || R.y + R.h <= f.y + 1e-9) continue;
+      free.splice(i, 1);
+      if (R.x > f.x + 1e-9) free.push({ x: f.x, y: f.y, w: R.x - f.x, h: f.h });
+      if (R.x + R.w < f.x + f.w - 1e-9) free.push({ x: R.x + R.w, y: f.y, w: f.x + f.w - R.x - R.w, h: f.h });
+      if (R.y > f.y + 1e-9) free.push({ x: f.x, y: f.y, w: f.w, h: R.y - f.y });
+      if (R.y + R.h < f.y + f.h - 1e-9) free.push({ x: f.x, y: R.y + R.h, w: f.w, h: f.y + f.h - R.y - R.h });
+    }
+    for (let i = free.length - 1; i >= 0; i--) {         // élague les libres contenus dans un autre
+      const a = free[i];
+      for (let j = 0; j < free.length; j++) {
+        if (i === j) continue;
+        const b = free[j];
+        if (a.x >= b.x - 1e-9 && a.y >= b.y - 1e-9 && a.x + a.w <= b.x + b.w + 1e-9 && a.y + a.h <= b.y + b.h + 1e-9) { free.splice(i, 1); break; }
+      }
+    }
+    out.push({ u, x: R.x, y: R.y, w: best.rot ? u.h : u.w, h: best.rot ? u.w : u.h, rot: best.rot });
+  }
+  return { out, rest };
+}
+
+function packAll(units, W, H, gap) {
+  const pages = [];
+  let pool = units;
+  for (let guard = 0; pool.length && guard < 500; guard++) {
+    const { out, rest } = maxRectsPack(pool, W, H, gap);
+    if (!out.length) break;
+    pages.push(out);
+    pool = rest;
+  }
+  return { pages, left: pool };
+}
+
+function scorePack(res, W, H) {
+  let ragged = 0, used = 0;
+  for (const pg of res.pages) {
+    let bw = 0, bh = 0, area = 0;
+    for (const p of pg) { bw = Math.max(bw, p.x + p.w); bh = Math.max(bh, p.y + p.h); area += p.w * p.h; }
+    ragged += bw * bh - area;
+    used += area;
+  }
+  return { pages: res.pages.length, ragged, used, left: res.left.length, fill: res.pages.length ? used / (res.pages.length * W * H) : 0 };
+}
+
+function reorganize() {
+  if (!state.items.length) { toast('Ajoutez d\'abord des images.'); return; }
+  const fmt = FORMATS[state.pageFormat] || FORMATS.letter;
+  const margin = state.ruler ? Math.max(state.margin, 8) : state.margin;
+  const gap = Math.max(0, state.gap);
+
+  /* Une unité par image : une image libre garde sa taille ; une image de la grille prend la
+     taille de case, répétée ×copies en lignes séparées pour que chaque copie ait sa place. */
+  pushUndo();
+  const items = [];
+  const units = [];
+  for (const it of state.items) {
+    if (it.pos) {
+      items.push(it);
+      units.push({ item: it, w: it.pos.w, h: it.pos.h, square: Math.abs(it.pos.w - it.pos.h) < 0.01 });
+      continue;
+    }
+    const n = Math.max(1, it.copies | 0);
+    if (!(state.cellW >= MIN_MM && state.cellH >= MIN_MM)) { items.push(it); continue; }   // case invalide : on n'y touche pas
+    it.copies = 1;
+    items.push(it);
+    units.push({ item: it, w: state.cellW, h: state.cellH, square: Math.abs(state.cellW - state.cellH) < 0.01 });
+    for (let k = 1; k < n; k++) {
+      const clone = { ...it, id: ++uid, name: `${it.name} (${k + 1})`, pos: null, copies: 1 };
+      items.push(clone);
+      units.push({ item: clone, w: state.cellW, h: state.cellH, square: Math.abs(state.cellW - state.cellH) < 0.01 });
+    }
+  }
+  state.items = items;
+  if (!units.length) { renderItems(); render(); toast('Aucune image à réorganiser.'); return; }
+
+  const orders = [
+    (a, b) => b.w * b.h - a.w * a.h || b.h - a.h,
+    (a, b) => Math.max(b.w, b.h) - Math.max(a.w, a.h) || b.w * b.h - a.w * a.h,
+    (a, b) => b.h - a.h || b.w - a.w,
+    (a, b) => b.w - a.w || b.h - a.h,
+    (a, b) => (b.w + b.h) - (a.w + a.h) || b.w * b.h - a.w * a.h,
+  ];
+  const orients = state.orient === 'auto'
+    ? [['portrait', fmt.w, fmt.h], ['landscape', fmt.h, fmt.w]]
+    : [[state.orient, state.orient === 'portrait' ? fmt.w : fmt.h, state.orient === 'portrait' ? fmt.h : fmt.w]];
+
+  let best = null;
+  for (const [name, pw, ph] of orients) {
+    const W = pw - 2 * margin, H = ph - 2 * margin;
+    if (W < MIN_MM || H < MIN_MM) continue;
+    for (const cmp of orders) {
+      const res = packAll(units.slice().sort(cmp), W, H, gap);
+      const sc = scorePack(res, W, H);
+      const better = !best
+        || sc.left < best.sc.left
+        || (sc.left === best.sc.left && sc.pages < best.sc.pages)
+        || (sc.left === best.sc.left && sc.pages === best.sc.pages && sc.ragged < best.sc.ragged - 1e-6);
+      if (better) best = { sc, res, orient: name, pw, ph, W, H };
+    }
+  }
+  if (!best) { toast('Zone imprimable trop petite : augmentez le papier ou réduisez la marge.'); renderItems(); render(); return; }
+
+  /* Application : chaque feuille est centrée (bloc utilisé au milieu de la zone imprimable). */
+  state.orient = best.orient;
+  best.res.pages.forEach((pg, pi) => {
+    let bw = 0, bh = 0;
+    for (const p of pg) { bw = Math.max(bw, p.x + p.w); bh = Math.max(bh, p.y + p.h); }
+    const dx = (best.W - bw) / 2, dy = (best.H - bh) / 2;
+    for (const p of pg) {
+      p.u.item.pos = {
+        page: pi,
+        x: round3(margin + p.x + dx),
+        y: round3(margin + p.y + dy),
+        w: round3(p.w),
+        h: round3(p.h),
+      };
+    }
+  });
+
+  state.page = 0;
+  syncFields();
+  renderItems();
+  render();
+
+  const n = best.sc.used ? units.length - best.sc.left : 0;
+  const pct = Math.round(best.sc.fill * 100);
+  let msg = `Réorganisé : ${n} image${n > 1 ? 's' : ''} sur ${best.sc.pages} feuille${best.sc.pages > 1 ? 's' : ''} (${best.orient === 'portrait' ? 'portrait' : 'paysage'}, ${pct} % de la surface) — Ctrl+Z annule.`;
+  if (best.sc.left) msg += ` ${best.sc.left} trop grande${best.sc.left > 1 ? 's' : ''} : laissée${best.sc.left > 1 ? 's' : ''} telle${best.sc.left > 1 ? 's' : ''} quelle${best.sc.left > 1 ? 's' : ''}.`;
+  toast(msg);
+}
+
 /* ────────────────────────── Liste des images ────────────────────────── */
 const ROT_CW = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>';
 const ROT_CCW = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></svg>';
@@ -888,7 +1094,7 @@ function renderItems() {
     rm.textContent = '×';
     rm.title = 'Retirer (Suppr)';
     rm.setAttribute('aria-label', `Retirer ${it.name}`);
-    rm.addEventListener('click', () => removeItem(it.id));
+    rm.addEventListener('click', () => requestRemove(it.id));
 
     /* Outils propres à cette image : ajustement + rotation */
     const tools = document.createElement('div');
@@ -1079,6 +1285,7 @@ function syncFields() {
   U.cRotate.checked = state.autoRotate;
   U.cCut.checked = state.cutLines;
   U.cRuler.checked = state.ruler;
+  U.cConfirm.checked = state.confirmDelete;
   document.querySelectorAll('#fitSeg button').forEach((b) => {
     b.setAttribute('aria-checked', String(b.dataset.fit === state.fit));
   });
@@ -1211,7 +1418,7 @@ function bindUI() {
   U.imgCount = $('#imgCount');
   U.fW = $('#fW'); U.fH = $('#fH'); U.fUnit = $('#fUnit');
   U.fFormat = $('#fFormat'); U.fMargin = $('#fMargin'); U.fGap = $('#fGap');
-  U.cRotate = $('#cRotate'); U.cCut = $('#cCut'); U.cRuler = $('#cRuler');
+  U.cRotate = $('#cRotate'); U.cCut = $('#cCut'); U.cRuler = $('#cRuler'); U.cConfirm = $('#cConfirm');
   U.fitHint = $('#fitHint');
   U.orientHint = $('#orientHint');
   U.itemsHint = $('#itemsHint');
@@ -1250,7 +1457,7 @@ function bindUI() {
     if (clip) { e.preventDefault(); pasteClip(); }
   });
 
-  U.btnClear.addEventListener('click', () => clearItems());
+  U.btnClear.addEventListener('click', () => requestClear());
 
   /* Tri de la liste par glisser-déposer */
   U.itemList.addEventListener('dragover', (e) => {
@@ -1307,6 +1514,7 @@ function bindUI() {
   U.cRotate.addEventListener('change', () => { state.autoRotate = U.cRotate.checked; render(); });
   U.cCut.addEventListener('change', () => { state.cutLines = U.cCut.checked; render(); });
   U.cRuler.addEventListener('change', () => { state.ruler = U.cRuler.checked; render(); });
+  U.cConfirm.addEventListener('change', () => { state.confirmDelete = U.cConfirm.checked; saveSettings(); });
 
   /* Pagination */
   $('#pgPrev').addEventListener('click', () => { state.page--; renderStats(lastLayout); renderPreview(lastLayout); });
@@ -1331,13 +1539,15 @@ function bindUI() {
     const el = e.target;
     const typing = el && el.matches && el.matches('input, select, textarea, [contenteditable="true"]');
     if (e.key === 'Escape') {
+      if (!$('#confirm').hidden) { closeConfirm(false); return; }
       if (!$('#modal').hidden) { closePrintModal(); return; }
       if (!$('#help').hidden) { $('#help').hidden = true; return; }
       if (!typing && state.selected != null) selectItem(null);
       return;
     }
+    if (e.key === 'Enter' && !$('#confirm').hidden) { e.preventDefault(); closeConfirm(true); return; }
     if (typing) return;
-    if (!$('#modal').hidden || !$('#help').hidden) return;   // modale ouverte : pas de raccourcis
+    if (!$('#modal').hidden || !$('#help').hidden || !$('#confirm').hidden) return;   // modale ouverte : pas de raccourcis
 
     const mod = e.ctrlKey || e.metaKey;
     const k = e.key.toLowerCase();
@@ -1350,7 +1560,7 @@ function bindUI() {
     if (mod && (k === 'v' || k === 'a' || k === 'p')) return;   // laissés au navigateur / à l'événement paste
 
     if (!mod && (k === 'delete' || k === 'backspace')) {
-      if (it) { e.preventDefault(); removeItem(it.id); }
+      if (it) { e.preventDefault(); requestRemove(it.id); }
       return;
     }
 
@@ -1377,6 +1587,15 @@ function bindUI() {
     doPrint();
   });
   $('#modal').addEventListener('click', (e) => { if (e.target.id === 'modal') closePrintModal(); });
+
+  /* Confirmation de retrait */
+  $('#confirmOk').addEventListener('click', () => closeConfirm(true));
+  $('#confirmCancel').addEventListener('click', () => closeConfirm(false));
+  $('#confirm').addEventListener('click', (e) => { if (e.target.id === 'confirm') closeConfirm(false); });
+  $('#confirmNever').addEventListener('change', (e) => { state.confirmDelete = !e.target.checked; syncFields(); saveSettings(); });
+
+  /* Réorganisation automatique */
+  $('#btnOrganize').addEventListener('click', reorganize);
 
   /* Aide */
   $('#btnHelp').addEventListener('click', () => { $('#help').hidden = false; $('#helpClose').focus(); });

@@ -469,6 +469,8 @@ function applyFreeFields() {
   const h = clamp(val('#ftH', it.pos.h), MIN_MM, L.ph);
   const x = clamp(val('#ftX', it.pos.x), 0, L.pw - w);
   const y = clamp(val('#ftY', it.pos.y), 0, L.ph - h);
+  if (round3(w) === it.pos.w && round3(h) === it.pos.h && round3(x) === it.pos.x && round3(y) === it.pos.y) return;
+  pushUndo();
   it.pos = { page: it.pos.page, x: round3(x), y: round3(y), w: round3(w), h: round3(h) };
   render();
 }
@@ -476,11 +478,13 @@ function applyFreeFields() {
 /* Bascule grille ↔ libre (bouton de la ligne). */
 function togglePin(it) {
   if (it.pos) {
+    pushUndo();
     it.pos = null;
     renderItems();
     render();
     return;
   }
+  pushUndo();
   const L = lastLayout || computeLayout();
   const idx = flat.indexOf(it);
   let pos;
@@ -612,6 +616,7 @@ function onStagePointerDown(e) {
     wasPinned: !!item.pos, moved: false, cellEl, sheetEl,
     // repère figé pour tout le glissement : l'aperçu peut changer de taille (barre d'outils)
     srLeft: sr.left, srTop: sr.top, k,
+    snap: snapshot(),   // pour Ctrl+Z si le geste déplace vraiment l'image
     angle: rotationFor(item, orig.w, orig.h),
   };
   cellEl.classList.add('dragging-cell');
@@ -660,11 +665,127 @@ function onStagePointerUp(e) {
   const item = s.item;
   let copiesChanged = false;
   if (!item.pos && item.copies > 1) { item.copies = 1; copiesChanged = true; }
+  pushUndo(s.snap);
   item.pos = { page: s.orig.page, x: round3(s.cur.x), y: round3(s.cur.y), w: round3(s.cur.w), h: round3(s.cur.h) };
   state.selected = s.id;
   if (!s.wasPinned || copiesChanged) renderItems();
   render();
   if (!s.wasPinned) toast('Image libre : glisse-la pour la déplacer, tire ses poignées pour la redimensionner (Maj = proportions).');
+}
+
+/* ────────────────────────── Copier / coller / supprimer / annuler ────────────────────────── */
+/* Raccourcis (rien de sélectionné = navigation de page) :
+   Suppr / Retour arrière → retire l'image sélectionnée ; Ctrl+C → copie ; Ctrl+X → coupe ;
+   Ctrl+V → colle une copie (décalée de 5 mm, en cascade) ; Ctrl+D → duplique la ligne ;
+   Ctrl+Z → annule la dernière suppression / collage / duplication / pose ;
+   flèches → déplace de 0,5 mm (Maj = 5 mm) ; Échap → désélectionne. */
+
+let clip = null;        // image copiée : { name, url, w, h, fit, rot, pos, n }
+const undoStack = [];   // états précédents (items + sélection + page)
+const UNDO_MAX = 40;
+
+function snapshot() {
+  return {
+    page: state.page,
+    selected: state.selected,
+    items: state.items.map((it) => ({ ...it, pos: it.pos ? { ...it.pos } : null })),
+  };
+}
+
+function pushUndo(snap) {
+  undoStack.push(snap || snapshot());
+  if (undoStack.length > UNDO_MAX) undoStack.shift();
+}
+
+function undo() {
+  const s = undoStack.pop();
+  if (!s) { toast('Rien à annuler.'); return; }
+  state.items = s.items;
+  state.page = s.page;
+  state.selected = s.selected;
+  renderItems();
+  render();
+  toast('Annulé.');
+}
+
+/* Rectangle décalé de d mm, ramené à l'intérieur de la feuille (bascule de l'autre côté si ça dépasse). */
+function offsetPos(pos, d) {
+  const L = lastLayout || computeLayout();
+  const w = Math.min(pos.w, L.pw), h = Math.min(pos.h, L.ph);
+  let x = pos.x + d, y = pos.y + d;
+  if (x > L.pw - w) x = pos.x - d;
+  if (y > L.ph - h) y = pos.y - d;
+  return { page: Math.min(pos.page, Math.max(0, L.pages - 1)), x: round3(clamp(x, 0, L.pw - w)), y: round3(clamp(y, 0, L.ph - h)), w: round3(w), h: round3(h) };
+}
+
+const copyName = (n) => n.replace(/ \(copie\)$/, '') + ' (copie)';
+
+function copyItem(id, quiet) {
+  const it = state.items.find((i) => i.id === id);
+  if (!it) return false;
+  clip = { name: it.name, url: it.url, w: it.w, h: it.h, fit: it.fit, rot: it.rot, pos: it.pos ? { ...it.pos } : null, n: 0 };
+  // met aussi le nom dans le presse-papiers du système : un collage de fichier venu d'ailleurs
+  // (image copiée dans un autre logiciel) reste ainsi reconnaissable.
+  try { navigator.clipboard?.writeText(it.name).catch(() => {}); } catch (_) { /* pas grave */ }
+  if (!quiet) toast(`« ${it.name} » copiée — Ctrl+V pour la coller.`);
+  return true;
+}
+
+function pasteClip() {
+  if (!clip) { toast('Rien à coller : copie d\'abord une image (Ctrl+C).'); return; }
+  pushUndo();
+  clip.n++;
+  const copy = {
+    id: ++uid, name: copyName(clip.name), url: clip.url, w: clip.w, h: clip.h,
+    copies: 1, fit: clip.fit, rot: clip.rot, pos: null,
+  };
+  if (clip.pos) copy.pos = offsetPos(clip.pos, 5 * clip.n);
+  state.items.push(copy);
+  state.selected = copy.id;
+  if (copy.pos) state.page = copy.pos.page;
+  renderItems();
+  render();
+  toast(`Collée${copy.pos ? ` (décalée de ${5 * clip.n} mm)` : ' dans la grille'} — Ctrl+Z pour annuler.`);
+}
+
+function cutItem(id) {
+  if (!copyItem(id, true)) return;
+  const it = state.items.find((i) => i.id === id);
+  const name = it.name;
+  removeItem(id, true);
+  toast(`« ${name} » coupée — Ctrl+V pour la coller ici.`);
+}
+
+function duplicateItem(id) {
+  const idx = state.items.findIndex((i) => i.id === id);
+  if (idx < 0) return;
+  const src = state.items[idx];
+  pushUndo();
+  const copy = { ...src, id: ++uid, name: copyName(src.name), pos: src.pos ? offsetPos(src.pos, 5) : null };
+  state.items.splice(idx + 1, 0, copy);
+  state.selected = copy.id;
+  if (copy.pos) state.page = copy.pos.page;
+  renderItems();
+  render();
+  toast(`« ${src.name} » dupliquée — Ctrl+Z pour annuler.`);
+}
+
+/* Déplacement au clavier de l'image sélectionnée (0,5 mm ; Maj = 5 mm). */
+let lastNudge = { id: null, t: 0 };
+function nudgeSelected(dx, dy) {
+  const it = state.items.find((i) => i.id === state.selected);
+  if (!it || !it.pos || !lastLayout) return false;
+  const L = lastLayout;
+  const now = Date.now();
+  if (lastNudge.id !== it.id || now - lastNudge.t > 1200) pushUndo();   // une seule étape par rafale
+  lastNudge = { id: it.id, t: now };
+  it.pos = {
+    ...it.pos,
+    x: round3(clamp(it.pos.x + dx, 0, L.pw - it.pos.w)),
+    y: round3(clamp(it.pos.y + dy, 0, L.ph - it.pos.h)),
+  };
+  render();
+  return true;
 }
 
 /* ────────────────────────── Liste des images ────────────────────────── */
@@ -716,6 +837,10 @@ function renderItems() {
     li.draggable = true;
     li.dataset.id = String(it.id);
     if (state.selected === it.id) li.classList.add('selected');
+    li.addEventListener('click', (e) => {
+      if (e.target.closest('button, input, textarea, .grip')) return;   // les outils gardent leur action
+      selectItem(it.id);
+    });
 
     const grip = document.createElement('span');
     grip.className = 'grip';
@@ -761,7 +886,7 @@ function renderItems() {
     rm.className = 'rm';
     rm.type = 'button';
     rm.textContent = '×';
-    rm.title = 'Retirer';
+    rm.title = 'Retirer (Suppr)';
     rm.setAttribute('aria-label', `Retirer ${it.name}`);
     rm.addEventListener('click', () => removeItem(it.id));
 
@@ -893,6 +1018,7 @@ async function addFiles(fileList) {
     return;
   }
 
+  pushUndo();
   for (const f of files) {
     const url = URL.createObjectURL(f);
     try {
@@ -920,21 +1046,25 @@ async function addFiles(fileList) {
   if (skipped) toast(`${skipped} fichier${skipped > 1 ? 's' : ''} ignoré${skipped > 1 ? 's' : ''} (format non pris en charge).`);
 }
 
-function removeItem(id) {
+function removeItem(id, quiet) {
   const i = state.items.findIndex((it) => it.id === id);
   if (i < 0) return;
-  URL.revokeObjectURL(state.items[i].url);
-  state.items.splice(i, 1);
+  if (!quiet) pushUndo();
+  const [gone] = state.items.splice(i, 1);
+  // l'URL blob n'est pas révoquée : Ctrl+Z doit pouvoir remettre l'image
   renderItems();
   render();
+  if (!quiet) toast(`« ${gone.name} » retirée — Ctrl+Z pour annuler.`);
 }
 
-function clearItems() {
-  for (const it of state.items) URL.revokeObjectURL(it.url);
+function clearItems(silent) {
+  if (!state.items.length) return;
+  pushUndo();
   state.items = [];
   state.page = 0;
   renderItems();
   render();
+  if (!silent) toast('Toutes les images retirées — Ctrl+Z pour annuler.');
 }
 
 /* ────────────────────────── Réglages : champs ────────────────────────── */
@@ -1111,13 +1241,16 @@ function bindUI() {
   // Empêcher le navigateur d'ouvrir une image déposée hors de la zone
   window.addEventListener('dragover', (e) => e.preventDefault());
   window.addEventListener('drop', (e) => e.preventDefault());
-  // Coller une image depuis le presse-papiers
+  // Coller : une image (fichier) venue d'un autre logiciel, sinon la copie interne (Ctrl+C)
   window.addEventListener('paste', (e) => {
+    const el = e.target;
+    if (el && el.matches && el.matches('input, textarea, [contenteditable="true"]')) return;
     const p = [...(e.clipboardData?.files || [])].filter((f) => f.type.startsWith('image/'));
-    if (p.length) { e.preventDefault(); addFiles(p); }
+    if (p.length) { e.preventDefault(); clip = null; addFiles(p); return; }
+    if (clip) { e.preventDefault(); pasteClip(); }
   });
 
-  U.btnClear.addEventListener('click', clearItems);
+  U.btnClear.addEventListener('click', () => clearItems());
 
   /* Tri de la liste par glisser-déposer */
   U.itemList.addEventListener('dragover', (e) => {
@@ -1195,10 +1328,43 @@ function bindUI() {
     if (it && it.pos) togglePin(it);
   });
   window.addEventListener('keydown', (e) => {
-    if (e.target.matches('input, select, textarea')) return;
-    if (e.key === 'ArrowLeft' && state.page > 0) { state.page--; renderStats(lastLayout); renderPreview(lastLayout); }
-    if (e.key === 'ArrowRight' && state.page < lastLayout.pages - 1) { state.page++; renderStats(lastLayout); renderPreview(lastLayout); }
-    if (e.key === 'Escape') { closePrintModal(); $('#help').hidden = true; }
+    const el = e.target;
+    const typing = el && el.matches && el.matches('input, select, textarea, [contenteditable="true"]');
+    if (e.key === 'Escape') {
+      if (!$('#modal').hidden) { closePrintModal(); return; }
+      if (!$('#help').hidden) { $('#help').hidden = true; return; }
+      if (!typing && state.selected != null) selectItem(null);
+      return;
+    }
+    if (typing) return;
+    if (!$('#modal').hidden || !$('#help').hidden) return;   // modale ouverte : pas de raccourcis
+
+    const mod = e.ctrlKey || e.metaKey;
+    const k = e.key.toLowerCase();
+    const it = state.selected != null ? state.items.find((i) => i.id === state.selected) : null;
+
+    if (mod && k === 'z') { e.preventDefault(); undo(); return; }
+    if (mod && k === 'c') { if (it) { e.preventDefault(); copyItem(it.id); } return; }
+    if (mod && k === 'x') { if (it) { e.preventDefault(); cutItem(it.id); } return; }
+    if (mod && k === 'd') { if (it) { e.preventDefault(); duplicateItem(it.id); } return; }
+    if (mod && (k === 'v' || k === 'a' || k === 'p')) return;   // laissés au navigateur / à l'événement paste
+
+    if (!mod && (k === 'delete' || k === 'backspace')) {
+      if (it) { e.preventDefault(); removeItem(it.id); }
+      return;
+    }
+
+    const arrows = { arrowleft: [-1, 0], arrowright: [1, 0], arrowup: [0, -1], arrowdown: [0, 1] };
+    if (arrows[k]) {
+      if (it && it.pos) {                     // image libre : on la déplace au clavier
+        e.preventDefault();
+        const s = e.shiftKey ? 5 : 0.5;
+        nudgeSelected(arrows[k][0] * s, arrows[k][1] * s);
+        return;
+      }
+      if (k === 'arrowleft' && state.page > 0) { state.page--; renderStats(lastLayout); renderPreview(lastLayout); }
+      if (k === 'arrowright' && state.page < lastLayout.pages - 1) { state.page++; renderStats(lastLayout); renderPreview(lastLayout); }
+    }
   });
 
   /* Impression */

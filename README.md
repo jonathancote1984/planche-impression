@@ -43,6 +43,13 @@ remplir automatiquement la feuille avant d'imprimer.
    en mm/cm/po et permet de les taper pour une valeur exacte ; **Retour à la grille**
    la remet dans le flux. Une image libre ne consomme pas de case et garde une seule
    copie ; elle est bornée à l'intérieur de la feuille.
+5. **Raccourcis** — image sélectionnée : `Suppr` / `Retour arrière` la retire, `Ctrl+C`
+   la copie, `Ctrl+X` la coupe, `Ctrl+V` colle une copie (décalée de 5 mm à chaque
+   collage), `Ctrl+D` duplique la ligne, `Ctrl+Z` annule (suppression, collage,
+   duplication, pose/redimensionnement, valeur tapée, ajout de fichiers, vidage),
+   `flèches` déplacent de 0,5 mm (`Maj` = 5 mm), `Échap` désélectionne. Sans sélection,
+   `←` `→` changent de feuille. `Ctrl+V` colle aussi une image copiée dans un autre
+   logiciel (fichier du presse-papiers, prioritaire sur la copie interne).
 
 ## Impression à la bonne échelle
 
@@ -116,6 +123,17 @@ pas la bonne longueur, l'échelle d'impression n'était pas à 100 %.
   à la page (x=500 → 219,4 ; L=999 → 279,4) ; « Retour à la grille » et bouton de ligne
   re-basculent l'image ; copie ×3 + glissement → 1 copie libre ; image libre page 2 →
   2 feuilles, 1 cellule sur la feuille 2.
+- Raccourcis (événements `KeyboardEvent` / `ClipboardEvent` réels) : clic sur une ligne →
+  sélection ; `Ctrl+D` insère « (copie) » juste après la source et `Ctrl+Z` la retire ;
+  `Ctrl+C` puis `Ctrl+V` → copie dans la grille, et sur une image libre → décalages
+  successifs de +5 puis +10 mm (13,7/35,75 puis 18,7/40,75) ; `Suppr` et `Retour arrière`
+  retirent l'image sélectionnée (`selected` remis à null + message) et `Ctrl+Z` la
+  restaure avec sa sélection ; flèches 0,5 mm, `Maj` 5 mm, bornées à la page
+  (x max 228,6 = 279,4 − 50,8 ; x min 0) ; `Ctrl+X` → 6 → 5 puis collage → 6 (décalée de
+  5 mm) ; `Échap` désélectionne (barre cachée, 0 poignée) ; glissement puis `Ctrl+Z`
+  remet l'image dans la grille (`pos = null`), `Ctrl+Z` suivant annule l'ajout des
+  fichiers ; frappe dans un champ (`#fW` focalisé) : `Suppr` n'efface pas d'image ;
+  collage d'un fichier image du presse-papiers → fichier ajouté et copie interne ignorée.
 - Parcours navigateur : ajout de 12 images, préréglages, changement d'unité (conversion
   sans perte de taille physique), copies, navigation de pages, tri par glisser-déposer,
   retrait, tout retirer, réinitialisation, alerte « ne rentre pas », garde-fou 400 images

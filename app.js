@@ -127,6 +127,7 @@ function computeLayout() {
     const w = clamp(p.w || cw || MIN_MM, MIN_MM, best.pw);
     const h = clamp(p.h || ch || MIN_MM, MIN_MM, best.ph);
     const pos = {
+      ...p,                       // conserve auto / lock
       page,
       x: round3(clamp(p.x || 0, 0, best.pw - w)),
       y: round3(clamp(p.y || 0, 0, best.ph - h)),
@@ -472,7 +473,7 @@ function applyFreeFields() {
   const y = clamp(val('#ftY', it.pos.y), 0, L.ph - h);
   if (round3(w) === it.pos.w && round3(h) === it.pos.h && round3(x) === it.pos.x && round3(y) === it.pos.y) return;
   pushUndo();
-  it.pos = { page: it.pos.page, x: round3(x), y: round3(y), w: round3(w), h: round3(h) };
+  it.pos = { page: it.pos.page, x: round3(x), y: round3(y), w: round3(w), h: round3(h), lock: true };
   render();
 }
 
@@ -483,6 +484,7 @@ function togglePin(it) {
     it.pos = null;
     renderItems();
     render();
+    autoRepack();          // les autres images alignées se replacent autour
     return;
   }
   pushUndo();
@@ -502,7 +504,7 @@ function togglePin(it) {
     const w = Math.min(L.cw || 50, L.pw), h = Math.min(L.ch || 50, L.ph);
     pos = { page: state.page, x: (L.pw - w) / 2, y: (L.ph - h) / 2, w, h };
   }
-  it.pos = { page: pos.page, x: round3(pos.x), y: round3(pos.y), w: round3(pos.w), h: round3(pos.h) };
+  it.pos = { page: pos.page, x: round3(pos.x), y: round3(pos.y), w: round3(pos.w), h: round3(pos.h), lock: true };
   if (it.copies > 1) it.copies = 1;
   state.selected = it.id;
   if (pos.page !== state.page) state.page = pos.page;
@@ -667,7 +669,7 @@ function onStagePointerUp(e) {
   let copiesChanged = false;
   if (!item.pos && item.copies > 1) { item.copies = 1; copiesChanged = true; }
   pushUndo(s.snap);
-  item.pos = { page: s.orig.page, x: round3(s.cur.x), y: round3(s.cur.y), w: round3(s.cur.w), h: round3(s.cur.h) };
+  item.pos = { page: s.orig.page, x: round3(s.cur.x), y: round3(s.cur.y), w: round3(s.cur.w), h: round3(s.cur.h), lock: true };
   state.selected = s.id;
   if (!s.wasPinned || copiesChanged) renderItems();
   render();
@@ -740,13 +742,14 @@ function pasteClip() {
     id: ++uid, name: copyName(clip.name), url: clip.url, w: clip.w, h: clip.h,
     copies: 1, fit: clip.fit, rot: clip.rot, pos: null,
   };
-  if (clip.pos) copy.pos = offsetPos(clip.pos, 5 * clip.n);
+  if (clip.pos) copy.pos = { ...offsetPos(clip.pos, 5 * clip.n), ...(clip.pos.auto ? { auto: true } : { lock: true }) };
   state.items.push(copy);
   state.selected = copy.id;
   if (copy.pos) state.page = copy.pos.page;
   renderItems();
   render();
-  toast(`Collée${copy.pos ? ` (décalée de ${5 * clip.n} mm)` : ' dans la grille'} — Ctrl+Z pour annuler.`);
+  autoRepack();
+  toast(`Collée${copy.pos ? ` (à côté de l'originale)` : ' dans la grille'} — Ctrl+Z pour annuler.`);
 }
 
 function cutItem(id) {
@@ -762,12 +765,13 @@ function duplicateItem(id) {
   if (idx < 0) return;
   const src = state.items[idx];
   pushUndo();
-  const copy = { ...src, id: ++uid, name: copyName(src.name), pos: src.pos ? offsetPos(src.pos, 5) : null };
+  const copy = { ...src, id: ++uid, name: copyName(src.name), pos: src.pos ? { ...offsetPos(src.pos, 5), ...(src.pos.auto ? { auto: true } : { lock: true }) } : null };
   state.items.splice(idx + 1, 0, copy);
   state.selected = copy.id;
   if (copy.pos) state.page = copy.pos.page;
   renderItems();
   render();
+  autoRepack();
   toast(`« ${src.name} » dupliquée — Ctrl+Z pour annuler.`);
 }
 
@@ -784,6 +788,8 @@ function nudgeSelected(dx, dy) {
     ...it.pos,
     x: round3(clamp(it.pos.x + dx, 0, L.pw - it.pos.w)),
     y: round3(clamp(it.pos.y + dy, 0, L.ph - it.pos.h)),
+    lock: true,         // déplacée à la main : elle ne sera plus réalignée automatiquement
+    auto: false,
   };
   render();
   return true;
@@ -843,9 +849,36 @@ function requestClear() {
    Le bloc posé sur chaque feuille est centré. Les copies ×N deviennent des lignes
    séparées (une position par copie). */
 
-function maxRectsPack(units, W, H, gap) {
+function rectsIntersect(a, b) {
+  return a.x < b.x + b.w - 1e-9 && a.x + a.w > b.x + 1e-9 && a.y < b.y + b.h - 1e-9 && a.y + a.h > b.y + 1e-9;
+}
+
+/* Retire R (déjà majoré de la gouttière) des rectangles libres et garde les morceaux. */
+function carveFree(free, R) {
+  for (let i = free.length - 1; i >= 0; i--) {
+    const f = free[i];
+    if (!rectsIntersect(R, f)) continue;
+    free.splice(i, 1);
+    if (R.x > f.x + 1e-9) free.push({ x: f.x, y: f.y, w: R.x - f.x, h: f.h });
+    if (R.x + R.w < f.x + f.w - 1e-9) free.push({ x: R.x + R.w, y: f.y, w: f.x + f.w - R.x - R.w, h: f.h });
+    if (R.y > f.y + 1e-9) free.push({ x: f.x, y: f.y, w: f.w, h: R.y - f.y });
+    if (R.y + R.h < f.y + f.h - 1e-9) free.push({ x: f.x, y: R.y + R.h, w: f.w, h: f.y + f.h - R.y - R.h });
+  }
+  for (let i = free.length - 1; i >= 0; i--) {         // élague les libres contenus dans un autre
+    const a = free[i];
+    for (let j = 0; j < free.length; j++) {
+      if (i === j) continue;
+      const b = free[j];
+      if (a.x >= b.x - 1e-9 && a.y >= b.y - 1e-9 && a.x + a.w <= b.x + b.w + 1e-9 && a.y + a.h <= b.y + b.h + 1e-9) { free.splice(i, 1); break; }
+    }
+  }
+}
+
+/* locks : rectangles déjà occupés sur la feuille (images verrouillées), en coordonnées locales. */
+function maxRectsPack(units, W, H, gap, locks) {
   const g = gap;
   const free = [{ x: 0, y: 0, w: W + g, h: H + g }];   // conteneur majoré d'une gouttière
+  for (const o of locks || []) carveFree(free, { x: o.x, y: o.y, w: o.w + g, h: o.h + g });
   const out = [];
   const rest = [];
   for (const u of units) {
@@ -861,37 +894,27 @@ function maxRectsPack(units, W, H, gap) {
       }
     }
     if (!best) { rest.push(u); continue; }
-    const R = best;
-    for (let i = free.length - 1; i >= 0; i--) {
-      const f = free[i];
-      if (R.x >= f.x + f.w - 1e-9 || R.x + R.w <= f.x + 1e-9 || R.y >= f.y + f.h - 1e-9 || R.y + R.h <= f.y + 1e-9) continue;
-      free.splice(i, 1);
-      if (R.x > f.x + 1e-9) free.push({ x: f.x, y: f.y, w: R.x - f.x, h: f.h });
-      if (R.x + R.w < f.x + f.w - 1e-9) free.push({ x: R.x + R.w, y: f.y, w: f.x + f.w - R.x - R.w, h: f.h });
-      if (R.y > f.y + 1e-9) free.push({ x: f.x, y: f.y, w: f.w, h: R.y - f.y });
-      if (R.y + R.h < f.y + f.h - 1e-9) free.push({ x: f.x, y: R.y + R.h, w: f.w, h: f.y + f.h - R.y - R.h });
-    }
-    for (let i = free.length - 1; i >= 0; i--) {         // élague les libres contenus dans un autre
-      const a = free[i];
-      for (let j = 0; j < free.length; j++) {
-        if (i === j) continue;
-        const b = free[j];
-        if (a.x >= b.x - 1e-9 && a.y >= b.y - 1e-9 && a.x + a.w <= b.x + b.w + 1e-9 && a.y + a.h <= b.y + b.h + 1e-9) { free.splice(i, 1); break; }
-      }
-    }
-    out.push({ u, x: R.x, y: R.y, w: best.rot ? u.h : u.w, h: best.rot ? u.w : u.h, rot: best.rot });
+    carveFree(free, best);
+    out.push({ u, x: best.x, y: best.y, w: best.rot ? u.h : u.w, h: best.rot ? u.w : u.h, rot: best.rot });
   }
   return { out, rest };
 }
 
-function packAll(units, W, H, gap) {
+function packAll(units, W, H, gap, locksBy) {
+  const lockPages = locksBy ? Math.max(...locksBy.keys()) + 1 : 0;
   const pages = [];
   let pool = units;
-  for (let guard = 0; pool.length && guard < 500; guard++) {
-    const { out, rest } = maxRectsPack(pool, W, H, gap);
-    if (!out.length) break;
+  for (let p = 0; p < lockPages; p++) {                // feuilles qui portent des images verrouillées
+    const obs = locksBy.get(p) || [];
+    const { out, rest } = maxRectsPack(pool, W, H, gap, obs);
     pages.push(out);
     pool = rest;
+  }
+  for (let guard = 0; pool.length && guard < 500; guard++) {
+    const { out, rest } = maxRectsPack(pool, W, H, gap, null);
+    pages.push(out);
+    pool = rest;
+    if (!out.length) break;
   }
   return { pages, left: pool };
 }
@@ -907,18 +930,31 @@ function scorePack(res, W, H) {
   return { pages: res.pages.length, ragged, used, left: res.left.length, fill: res.pages.length ? used / (res.pages.length * W * H) : 0 };
 }
 
-function reorganize() {
-  if (!state.items.length) { toast('Ajoutez d\'abord des images.'); return; }
+function reorganize(opts = {}) {
+  const silent = !!opts.silent;
+  if (!state.items.length) { if (!silent) toast('Ajoutez d\'abord des images.'); return; }
   const fmt = FORMATS[state.pageFormat] || FORMATS.letter;
   const margin = state.ruler ? Math.max(state.margin, 8) : state.margin;
   const gap = Math.max(0, state.gap);
 
-  /* Une unité par image : une image libre garde sa taille ; une image de la grille prend la
-     taille de case, répétée ×copies en lignes séparées pour que chaque copie ait sa place. */
-  pushUndo();
+  if (!silent) pushUndo();
+
+  /* Trois sortes d'images :
+     - verrouillées (pos.lock) : déplacées ou redimensionnées à la main → elles ne bougent
+       plus et servent d'obstacles sur leur feuille ;
+     - alignées automatiquement (pos.auto) : replacées à chaque réorganisation ;
+     - dans la grille (pas de pos) : prennent la taille de case, ×copies en lignes séparées. */
   const items = [];
   const units = [];
+  const locksBy = new Map();
   for (const it of state.items) {
+    if (it.pos && it.pos.lock) {
+      items.push(it);
+      const page = Math.max(0, it.pos.page | 0);
+      if (!locksBy.has(page)) locksBy.set(page, []);
+      locksBy.get(page).push({ x: it.pos.x - margin, y: it.pos.y - margin, w: it.pos.w, h: it.pos.h });
+      continue;
+    }
     if (it.pos) {
       items.push(it);
       units.push({ item: it, w: it.pos.w, h: it.pos.h, square: Math.abs(it.pos.w - it.pos.h) < 0.01 });
@@ -936,7 +972,7 @@ function reorganize() {
     }
   }
   state.items = items;
-  if (!units.length) { renderItems(); render(); toast('Aucune image à réorganiser.'); return; }
+  if (!units.length) { renderItems(); render(); if (!silent) toast('Aucune image à réorganiser.'); return; }
 
   const orders = [
     (a, b) => b.w * b.h - a.w * a.h || b.h - a.h,
@@ -945,16 +981,24 @@ function reorganize() {
     (a, b) => b.w - a.w || b.h - a.h,
     (a, b) => (b.w + b.h) - (a.w + a.h) || b.w * b.h - a.w * a.h,
   ];
-  const orients = state.orient === 'auto'
-    ? [['portrait', fmt.w, fmt.h], ['landscape', fmt.h, fmt.w]]
-    : [[state.orient, state.orient === 'portrait' ? fmt.w : fmt.h, state.orient === 'portrait' ? fmt.h : fmt.w]];
+  const hasLocks = locksBy.size > 0;
+  let orients;
+  if (hasLocks) {                 // orientation figée : celle de la feuille qui porte les images verrouillées
+    const L = computeLayout();
+    const name = state.orient === 'auto' ? (L.rotated ? 'landscape' : 'portrait') : state.orient;
+    orients = [[name, L.pw, L.ph]];
+  } else {
+    orients = state.orient === 'auto'
+      ? [['portrait', fmt.w, fmt.h], ['landscape', fmt.h, fmt.w]]
+      : [[state.orient, state.orient === 'portrait' ? fmt.w : fmt.h, state.orient === 'portrait' ? fmt.h : fmt.w]];
+  }
 
   let best = null;
   for (const [name, pw, ph] of orients) {
     const W = pw - 2 * margin, H = ph - 2 * margin;
     if (W < MIN_MM || H < MIN_MM) continue;
     for (const cmp of orders) {
-      const res = packAll(units.slice().sort(cmp), W, H, gap);
+      const res = packAll(units.slice().sort(cmp), W, H, gap, hasLocks ? locksBy : null);
       const sc = scorePack(res, W, H);
       const better = !best
         || sc.left < best.sc.left
@@ -963,14 +1007,20 @@ function reorganize() {
       if (better) best = { sc, res, orient: name, pw, ph, W, H };
     }
   }
-  if (!best) { toast('Zone imprimable trop petite : augmentez le papier ou réduisez la marge.'); renderItems(); render(); return; }
+  if (!best) {
+    if (!silent) toast('Zone imprimable trop petite : augmentez le papier ou réduisez la marge.');
+    renderItems(); render();
+    return;
+  }
 
-  /* Application : chaque feuille est centrée (bloc utilisé au milieu de la zone imprimable). */
+  /* Application : chaque feuille est centrée (bloc utilisé au milieu de la zone imprimable),
+     sauf quand elle porte déjà des images verrouillées (on ne déplace pas leur repère). */
   state.orient = best.orient;
   best.res.pages.forEach((pg, pi) => {
     let bw = 0, bh = 0;
     for (const p of pg) { bw = Math.max(bw, p.x + p.w); bh = Math.max(bh, p.y + p.h); }
-    const dx = (best.W - bw) / 2, dy = (best.H - bh) / 2;
+    const pad = hasLocks && locksBy.has(pi);
+    const dx = pad ? 0 : (best.W - bw) / 2, dy = pad ? 0 : (best.H - bh) / 2;
     for (const p of pg) {
       p.u.item.pos = {
         page: pi,
@@ -978,20 +1028,31 @@ function reorganize() {
         y: round3(margin + p.y + dy),
         w: round3(p.w),
         h: round3(p.h),
+        auto: true,               // reste alignée automatiquement tant qu'on ne la déplace pas
       };
     }
   });
 
-  state.page = 0;
+  if (!silent) state.page = 0;
   syncFields();
   renderItems();
   render();
 
-  const n = best.sc.used ? units.length - best.sc.left : 0;
+  if (silent) return;
+  const n = units.length - best.sc.left;
   const pct = Math.round(best.sc.fill * 100);
   let msg = `Réorganisé : ${n} image${n > 1 ? 's' : ''} sur ${best.sc.pages} feuille${best.sc.pages > 1 ? 's' : ''} (${best.orient === 'portrait' ? 'portrait' : 'paysage'}, ${pct} % de la surface) — Ctrl+Z annule.`;
   if (best.sc.left) msg += ` ${best.sc.left} trop grande${best.sc.left > 1 ? 's' : ''} : laissée${best.sc.left > 1 ? 's' : ''} telle${best.sc.left > 1 ? 's' : ''} quelle${best.sc.left > 1 ? 's' : ''}.`;
+  if (hasLocks) msg += ` ${[...locksBy.values()].reduce((n2, a) => n2 + a.length, 0)} image(s) déplacée(s) à la main : laissée(s) en place.`;
   toast(msg);
+}
+
+/* Réalignement discret : dès qu'une image « auto » existe (après « Réorganiser »), ajouter,
+   retirer ou changer la mise en page redistribue la planche automatiquement. Les images
+   déplacées à la main (pos.lock) restent où elles sont. */
+function autoRepack() {
+  if (!state.items.some((it) => it.pos && it.pos.auto)) return;
+  reorganize({ silent: true });
 }
 
 /* ────────────────────────── Liste des images ────────────────────────── */
@@ -1084,6 +1145,7 @@ function renderItems() {
       const v = parseInt(copies.value, 10);
       it.copies = Number.isFinite(v) ? clamp(v, 1, MAX_COPIES) : 1;
       render();
+      autoRepack();
     });
     copies.addEventListener('blur', () => { copies.value = String(it.copies); });
     copies.addEventListener('pointerdown', (e) => e.stopPropagation());
@@ -1249,6 +1311,7 @@ async function addFiles(fileList) {
 
   renderItems();
   render();
+  autoRepack();
   if (skipped) toast(`${skipped} fichier${skipped > 1 ? 's' : ''} ignoré${skipped > 1 ? 's' : ''} (format non pris en charge).`);
 }
 
@@ -1260,6 +1323,7 @@ function removeItem(id, quiet) {
   // l'URL blob n'est pas révoquée : Ctrl+Z doit pouvoir remettre l'image
   renderItems();
   render();
+  autoRepack();
   if (!quiet) toast(`« ${gone.name} » retirée — Ctrl+Z pour annuler.`);
 }
 
@@ -1342,6 +1406,7 @@ function bindField(input, key, { min = 0, max = Infinity, allowZero = true, refo
     state[key] = Math.round(mm * 1000) / 1000;            // évite les 76.19999999999999
     markPreset();
     render();
+    autoRepack();
   });
   input.addEventListener('blur', () => {
     if (reformatOnBlur) input.value = fmtField(state[key]);
@@ -1487,6 +1552,7 @@ function bindUI() {
   U.fFormat.addEventListener('change', () => {
     state.pageFormat = U.fFormat.value;
     render();
+    autoRepack();
   });
 
   /* Ajustement par défaut : s'applique à toutes les images (efface les exceptions) */
@@ -1507,6 +1573,7 @@ function bindUI() {
       state.orient = b.dataset.orient;
       syncFields();
       render();
+      autoRepack();
     });
   });
 

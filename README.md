@@ -63,6 +63,14 @@ remplir automatiquement la feuille avant d'imprimer.
    remplies une à une, bloc centré sur chaque feuille. En mode *Auto*, l'orientation
    (portrait / paysage) qui donne le meilleur rangement est retenue ; une image plus
    grande que la zone imprimable est laissée telle quelle (message).
+8. **Alignement automatique persistant** — les images rangées par « Réorganiser »
+   portent `pos.auto` et **restent alignées** : ajouter ou retirer une image, changer
+   papier / format / marge / espacement / taille de case / orientation, changer les
+   copies ou dupliquer/coller une image replanifie aussitôt la planche (sans message).
+   Dès qu'on déplace, redimensionne, tape X/Y/L/H ou pose librement une image, elle
+   passe en `pos.lock` : elle ne bouge plus et les images auto se replacent **autour**
+   d'elle (MaxRects avec obstacles, pages verrouillées non recadrées). Les images
+   ajoutées sans jamais avoir utilisé « Réorganiser » restent dans la grille normale.
 
 ## Impression à la bonne échelle
 
@@ -172,6 +180,15 @@ pas la bonne longueur, l'échelle d'impression n'était pas à 100 %.
   76,2×50,8 / 50,8×76,2 exactes, page 2 = 1 image, Letter portrait 215,9 × 279,4 mm.
   Une image 200×250 (plus grande que la zone utile 199,9 × 263,4) est laissée telle quelle
   et signalée ; les 11 autres tiennent sur 1 feuille (81 %).
+- Alignement automatique : 6 images en grille → « Réorganiser » → 6 `pos.auto` ; ajout
+  d'une 7e puis de 2 autres → 9 images, 9 auto, 1 feuille, aucun chevauchement ni
+  hors-marge ; suppression (boîte + Retirer) → 8 auto, `Ctrl+Z` → 9 auto. Glissement d'une
+  image → `pos.lock` (30 / 123,5 mm) ; ajout d'une image → 9 auto + 1 lock, la verrouillée
+  garde exactement 30 / 123,5 mm ; espacement 4 mm puis marge 12 mm → 2 feuilles (aucun
+  conflit), retour 2 mm / 8 mm → 1 feuille ; `Ctrl+D` sur une image auto → la copie est
+  auto et repart dans la mosaïque ; orientation Paysage → 2 feuilles, 0 conflit ;
+  « Retour à la grille » sur une image auto → repack auto ; PDF relu : page 1 = 9 images
+  (dont la verrouillée à 29,9 / 123,56), page 2 = 2, Letter paysage 279,4 × 215,9 mm.
 - Parcours navigateur : ajout de 12 images, préréglages, changement d'unité (conversion
   sans perte de taille physique), copies, navigation de pages, tri par glisser-déposer,
   retrait, tout retirer, réinitialisation, alerte « ne rentre pas », garde-fou 400 images

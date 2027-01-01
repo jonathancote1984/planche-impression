@@ -1,7 +1,7 @@
 /* Service worker : réseau d'abord (les mises à jour sont prises tout de suite),
    cache en secours pour le hors-ligne. */
 'use strict';
-const CACHE = 'planche-impression-v6';
+const CACHE = 'planche-impression-v7';
 const SHELL = [
   './',
   './index.html',
